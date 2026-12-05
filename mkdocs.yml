@@ -51,6 +51,7 @@ nav:
       - Outputs: configuration/outputs.md
       - Keyboard: configuration/keyboard.md
       - Pointer: configuration/pointer.md
+      - Touch: configuration/touch.md
       - Gestures: configuration/gestures.md
       - Cursor: configuration/cursor.md
       - Keybindings: configuration/keybindings.md
@@ -64,6 +65,7 @@ nav:
       - Shell decorations: guides/shell-decorations.md
       - Screen sharing: guides/screen-sharing.md
       - XWayland: guides/xwayland.md
+      - Input methods: guides/input-methods.md
       - Gentoo/OpenRC: guides/gentoo-openrc.md
   - Reference:
       - Reference: reference/README.md
