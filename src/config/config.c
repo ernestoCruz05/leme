@@ -3,6 +3,7 @@
 #include "config/style.h"
 
 #include "core/command.h"
+#include "workspace/tag.h"
 
 #include <limits.h>
 #include <stdarg.h>
@@ -168,6 +169,9 @@ void leme_config_destroy(struct leme_config *config) {
     free(config->tag_rules[index].ids);
   }
   free(config->tag_rules);
+  for (index = 0; index < LEME_SPECIAL_NAMED_MAX; index++) {
+    free(config->special_names[index]);
+  }
   for (index = 0; index < config->window_rule_count; index++) {
     for (identity_index = 0;
          identity_index < config->window_rules[index].identity_count;
@@ -177,12 +181,19 @@ void leme_config_destroy(struct leme_config *config) {
     free(config->window_rules[index].identities);
     free(config->window_rules[index].title);
     free(config->window_rules[index].output);
+    free(config->window_rules[index].special);
   }
   free(config->window_rules);
   for (index = 0; index < config->pointer_rule_count; index++) {
     free(config->pointer_rules[index].name);
   }
   free(config->pointer_rules);
+  for (index = 0; index < config->touch_rule_count; index++) {
+    free(config->touch_rules[index].name);
+    free(config->touch_rules[index].settings.output);
+  }
+  free(config->touch_rules);
+  free(config->touch_defaults.output);
   for (mode_index = 0; mode_index < config->mode_count; mode_index++) {
     struct leme_mode *mode = &config->modes[mode_index];
     for (binding_index = 0; binding_index < mode->binding_count;
@@ -234,6 +245,8 @@ void leme_config_set_output_defaults(struct leme_config *config) {
       .gap = 0,
       .split_ratio = 0.5,
       .has_gap = false,
+      .inset = 40,
+      .dim = 0.4,
   };
   config->layout_cycle[0] = LEME_LAYOUT_DWINDLE;
   config->layout_cycle[1] = LEME_LAYOUT_MASTER_STACK;
@@ -280,39 +293,132 @@ leme_config_scratchpad(const struct leme_config *config, const char *name) {
 
 void leme_config_tag_settings(const struct leme_config *config, uint16_t id,
                               struct leme_tag_settings *settings) {
-  size_t rule_index;
-  size_t id_index;
+  const struct leme_tag_rule *rule = NULL;
 
   *settings = config->tag_defaults;
-  for (rule_index = 0; rule_index < config->tag_rule_count; rule_index++) {
-    const struct leme_tag_rule *rule = &config->tag_rules[rule_index];
+  for (size_t index = 0; rule == NULL && index < config->tag_rule_count;
+       index++) {
+    const struct leme_tag_rule *candidate = &config->tag_rules[index];
 
-    for (id_index = 0; id_index < rule->id_count; id_index++) {
-      if (rule->ids[id_index] != id) {
-        continue;
+    for (size_t id_index = 0; id_index < candidate->id_count; id_index++) {
+      if (candidate->ids[id_index] == id) {
+        rule = candidate;
+        break;
       }
-      if ((rule->fields & LEME_TAG_FIELD_LAYOUT) != 0) {
-        settings->layout = rule->settings.layout;
-      }
-      if ((rule->fields & LEME_TAG_FIELD_DROP_MODE) != 0) {
-        settings->drop_mode = rule->settings.drop_mode;
-      }
-      if ((rule->fields & LEME_TAG_FIELD_MFACT) != 0) {
-        settings->mfact = rule->settings.mfact;
-      }
-      if ((rule->fields & LEME_TAG_FIELD_NMASTER) != 0) {
-        settings->nmaster = rule->settings.nmaster;
-      }
-      if ((rule->fields & LEME_TAG_FIELD_GAP) != 0) {
-        settings->gap = rule->settings.gap;
-        settings->has_gap = true;
-      }
-      if ((rule->fields & LEME_TAG_FIELD_SPLIT_RATIO) != 0) {
-        settings->split_ratio = rule->settings.split_ratio;
-      }
-      return;
     }
   }
+  const uint32_t fields = rule == NULL ? 0 : rule->fields;
+
+  if ((fields & LEME_TAG_FIELD_LAYOUT) != 0) {
+    settings->layout = rule->settings.layout;
+  }
+  if ((fields & LEME_TAG_FIELD_DROP_MODE) != 0) {
+    settings->drop_mode = rule->settings.drop_mode;
+  }
+  if ((fields & LEME_TAG_FIELD_MFACT) != 0) {
+    settings->mfact = rule->settings.mfact;
+  }
+  if ((fields & LEME_TAG_FIELD_NMASTER) != 0) {
+    settings->nmaster = rule->settings.nmaster;
+  }
+  if ((fields & LEME_TAG_FIELD_GAP) != 0) {
+    settings->gap = rule->settings.gap;
+    settings->has_gap = true;
+  }
+  if ((fields & LEME_TAG_FIELD_SPLIT_RATIO) != 0) {
+    settings->split_ratio = rule->settings.split_ratio;
+  }
+  if ((fields & LEME_TAG_FIELD_INSET) != 0) {
+    settings->inset = rule->settings.inset;
+  }
+  if ((fields & LEME_TAG_FIELD_DIM) != 0) {
+    settings->dim = rule->settings.dim;
+  }
+  if (leme_tag_id_special(id) && settings->layout == LEME_LAYOUT_DESKTOP) {
+    settings->layout = LEME_LAYOUT_DWINDLE;
+  }
+}
+
+uint16_t leme_config_special_id(const struct leme_config *config,
+                                const char *name) {
+  if (name == NULL) {
+    return LEME_TAG_SPECIAL;
+  }
+  for (uint16_t index = 0; config != NULL && index < LEME_SPECIAL_NAMED_MAX;
+       index++) {
+    if (config->special_names[index] != NULL &&
+        strcmp(config->special_names[index], name) == 0) {
+      return (uint16_t)(LEME_TAG_SPECIAL + 1 + index);
+    }
+  }
+  return 0;
+}
+
+bool leme_config_overview_layout(const struct leme_config *config,
+                                 const char *name,
+                                 enum leme_overview_layout *layout) {
+  if (name == NULL) {
+    *layout =
+        config == NULL ? LEME_OVERVIEW_LAYOUT_GRID : config->overview.layout;
+    return true;
+  }
+  for (size_t index = 0; index < 2; index++) {
+    if (strcmp(name, leme_choice_overview_layout[index]) == 0) {
+      *layout = (enum leme_overview_layout)index;
+      return true;
+    }
+  }
+  return false;
+}
+
+void leme_config_keep_special_ids(struct leme_config *next,
+                                  const struct leme_config *previous) {
+  char *names[LEME_SPECIAL_NAMED_MAX] = {0};
+  uint16_t ids[LEME_SPECIAL_NAMED_MAX] = {0};
+
+  if (next == NULL || previous == NULL) {
+    return;
+  }
+  for (size_t slot = 0; slot < LEME_SPECIAL_NAMED_MAX; slot++) {
+    char *name = next->special_names[slot];
+    const uint16_t kept =
+        name == NULL ? 0 : leme_config_special_id(previous, name);
+
+    if (kept != 0) {
+      names[kept - LEME_TAG_SPECIAL - 1] = name;
+      ids[slot] = kept;
+    }
+  }
+  for (size_t slot = 0, free_slot = 0; slot < LEME_SPECIAL_NAMED_MAX; slot++) {
+    if (next->special_names[slot] == NULL || ids[slot] != 0) {
+      continue;
+    }
+    while (names[free_slot] != NULL) {
+      free_slot++;
+    }
+    names[free_slot] = next->special_names[slot];
+    ids[slot] = (uint16_t)(LEME_TAG_SPECIAL + 1 + free_slot);
+  }
+  for (size_t index = 0; index < next->tag_rule_count; index++) {
+    struct leme_tag_rule *rule = &next->tag_rules[index];
+
+    for (size_t id_index = 0; id_index < rule->id_count; id_index++) {
+      const uint16_t id = rule->ids[id_index];
+
+      if (leme_tag_id_special(id) && id != LEME_TAG_SPECIAL) {
+        rule->ids[id_index] = ids[id - LEME_TAG_SPECIAL - 1];
+      }
+    }
+  }
+  memcpy(next->special_names, names, sizeof(names));
+}
+
+const char *leme_config_special_name(const struct leme_config *config,
+                                     uint16_t id) {
+  if (config == NULL || id <= LEME_TAG_SPECIAL || id > LEME_TAG_SPECIAL_LAST) {
+    return NULL;
+  }
+  return config->special_names[id - LEME_TAG_SPECIAL - 1];
 }
 
 void leme_config_set_pointer_defaults(struct leme_config *config) {
@@ -327,6 +433,8 @@ void leme_config_set_pointer_defaults(struct leme_config *config) {
       .tap = true,
   };
   config->focus_follows_mouse = true;
+  config->touch_defaults.fields = LEME_TOUCH_ENABLED;
+  config->touch_defaults.enabled = true;
 }
 
 const char *const leme_choice_activation[3] = {
@@ -355,6 +463,18 @@ const char *const leme_choice_gesture_mode[3] = {
     "single",
     "scrub",
     "free",
+};
+const char *const leme_choice_gesture_fire[2] = {
+    "threshold",
+    "release",
+};
+const char *const leme_choice_overview_layout[2] = {
+    [LEME_OVERVIEW_LAYOUT_GRID] = "grid",
+    [LEME_OVERVIEW_LAYOUT_STRIP] = "strip",
+};
+const char *const leme_choice_overview_strip[2] = {
+    [LEME_OVERVIEW_STRIP_BOTTOM] = "bottom",
+    [LEME_OVERVIEW_STRIP_TOP] = "top",
 };
 const char *const leme_choice_layout[LEME_LAYOUT_COUNT] = {
     "dwindle", "master_stack", "desktop", "grid", "centered_master",
@@ -428,7 +548,8 @@ uint32_t leme_config_swipe_fingers(const struct leme_config *config) {
     const struct leme_mode *mode = &config->modes[i];
 
     for (size_t j = 0; j < mode->binding_count; j++) {
-      if (mode->bindings[j].trigger == LEME_BINDING_SWIPE) {
+      if (mode->bindings[j].trigger == LEME_BINDING_SWIPE &&
+          mode->bindings[j].source != LEME_SOURCE_TOUCH) {
         fingers |= 1u << mode->bindings[j].fingers;
       }
     }
@@ -556,6 +677,18 @@ struct leme_config *leme_config_defaults(void) {
       };
   config->gestures.edges =
       (struct leme_edge_gesture_settings){.size = 8.0, .step = 5.0};
+  config->gestures.binds = (struct leme_gesture_bind_settings){
+      .fire = LEME_GESTURE_FIRE_THRESHOLD,
+      .distance = 100.0,
+      .scale = 0.25,
+      .scroll = 40.0,
+  };
+  config->gestures.overview = (struct leme_overview_gesture_settings){
+      .distance = 300.0, .threshold = 0.5};
+  config->gestures.special = (struct leme_overview_gesture_settings){
+      .distance = 300.0, .threshold = 0.5};
+  config->gestures.touch = (struct leme_touch_gesture_settings){
+      .edge = 3.0, .start_distance = 2.0, .finger_wait = 60};
   config->publication.activation = LEME_ACTIVATION_FOLLOW;
   config->config_errors = (struct leme_config_errors){
       .show = true,

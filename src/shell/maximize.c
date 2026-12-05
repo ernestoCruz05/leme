@@ -42,8 +42,7 @@ struct leme_box leme_placement_area(const struct leme_tag *tag,
     return (struct leme_box){0};
   }
   if (tag == NULL || tag->owner == NULL || output != tag->owner->output ||
-      (tag != NULL && !output->tags.focused_is_candidate &&
-       output->tags.focused_id == tag->id)) {
+      leme_tag_drawn(tag)) {
     return leme_desk_strip_content_box(output);
   }
   return output->usable_box;

@@ -5,6 +5,7 @@
 #include "public/value-internal.h"
 #include "public/schema.h"
 #include "workspace/public.h"
+#include "workspace/tag.h"
 
 #include <math.h>
 #include <wlr/types/wlr_keyboard.h>
@@ -248,11 +249,70 @@ static enum leme_public_status style_value(struct leme_public_builder *b,
   return LEME_PUBLIC_OK;
 }
 
+static enum leme_public_status special_value(struct leme_public_builder *b,
+                                             const struct leme_config *config,
+                                             uint16_t id,
+                                             struct leme_public_value **out) {
+  struct leme_tag_settings stowed = {0};
+  struct leme_public_value *special = NULL;
+  leme_config_tag_settings(config, id, &stowed);
+  if (leme_public_object(b, 9, &special) != LEME_PUBLIC_OK ||
+      leme_public_put_cstr(b, special, LEME_PUBLIC_TEXT("name"),
+                           leme_config_special_name(config, id)) !=
+          LEME_PUBLIC_OK ||
+      put_enum(b, special, LEME_PUBLIC_TEXT("layout"),
+               leme_layout_public_name(stowed.layout)) != LEME_PUBLIC_OK ||
+      put_enum(b, special, LEME_PUBLIC_TEXT("drop_mode"),
+               leme_config_public_drop_mode(stowed.drop_mode)) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, special, LEME_PUBLIC_TEXT("mfact"),
+                             stowed.mfact) != LEME_PUBLIC_OK ||
+      leme_public_put_int(b, special, LEME_PUBLIC_TEXT("nmaster"),
+                          stowed.nmaster) != LEME_PUBLIC_OK ||
+      leme_public_put_int(b, special, LEME_PUBLIC_TEXT("gap"),
+                          stowed.has_gap ? stowed.gap : config->gap) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, special, LEME_PUBLIC_TEXT("split_ratio"),
+                             stowed.split_ratio) != LEME_PUBLIC_OK ||
+      leme_public_put_int(b, special, LEME_PUBLIC_TEXT("inset"),
+                          stowed.inset) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, special, LEME_PUBLIC_TEXT("dim"), stowed.dim) !=
+          LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
+  *out = special;
+  return LEME_PUBLIC_OK;
+}
+
+static enum leme_public_status specials_value(struct leme_public_builder *b,
+                                              const struct leme_config *config,
+                                              struct leme_public_value **out) {
+  struct leme_public_value *array = NULL;
+  size_t count = 1;
+  for (uint16_t id = LEME_TAG_SPECIAL + 1; id <= LEME_TAG_SPECIAL_LAST; ++id) {
+    if (leme_config_special_name(config, id) != NULL)
+      ++count;
+  }
+  if (leme_public_array(b, count, &array) != LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
+  for (uint16_t id = LEME_TAG_SPECIAL, slot = 0; id <= LEME_TAG_SPECIAL_LAST;
+       ++id) {
+    struct leme_public_value *special = NULL;
+    if (id != LEME_TAG_SPECIAL && leme_config_special_name(config, id) == NULL)
+      continue;
+    if (special_value(b, config, id, &special) != LEME_PUBLIC_OK ||
+        leme_public_array_set(b, array, slot++, special) != LEME_PUBLIC_OK)
+      return leme_public_builder_status(b);
+  }
+  *out = array;
+  return LEME_PUBLIC_OK;
+}
+
 static enum leme_public_status tags_value(struct leme_public_builder *b,
                                           const struct leme_config *config,
                                           struct leme_public_value **out) {
   const struct leme_tag_settings *settings = &config->tag_defaults;
   struct leme_public_value *tags = NULL, *defaults = NULL, *cycle = NULL;
+  struct leme_public_value *special = NULL;
   if (config->initial_tags > config->max_tags ||
       config->layout_cycle_count > LEME_ARRAY_LENGTH(config->layout_cycle))
     return leme_public_fail(b, LEME_PUBLIC_INVALID);
@@ -267,7 +327,22 @@ static enum leme_public_status tags_value(struct leme_public_builder *b,
         leme_public_array_set(b, cycle, i, name) != LEME_PUBLIC_OK)
       return leme_public_builder_status(b);
   }
-  if (leme_public_object(b, 4, &tags) != LEME_PUBLIC_OK ||
+  if (specials_value(b, config, &special) != LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
+  struct leme_public_value *overview = NULL;
+  if (leme_public_object(b, 2, &overview) != LEME_PUBLIC_OK ||
+      put_enum(b, overview, LEME_PUBLIC_TEXT("layout"),
+               leme_choice_overview_layout[config->overview.layout]) !=
+          LEME_PUBLIC_OK ||
+      put_enum(b, overview, LEME_PUBLIC_TEXT("strip"),
+               leme_choice_overview_strip[config->overview.strip]) !=
+          LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
+  if (leme_public_object(b, 6, &tags) != LEME_PUBLIC_OK ||
+      leme_public_object_set(b, tags, LEME_PUBLIC_TEXT("overview"), overview) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, tags, LEME_PUBLIC_TEXT("special_tags"),
+                             special) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, tags, LEME_PUBLIC_TEXT("layout_cycle"),
                              cycle) != LEME_PUBLIC_OK ||
       leme_public_object(b, 6, &defaults) != LEME_PUBLIC_OK ||
@@ -354,8 +429,10 @@ static enum leme_public_status gestures_value(struct leme_public_builder *b,
                                               struct leme_public_value **out) {
   const struct leme_workspace_switch_gesture_settings *settings =
       &config->gestures.workspace_switch;
-  struct leme_public_value *gestures = NULL, *workspace = NULL, *edges = NULL;
-  if (leme_public_object(b, 2, &gestures) != LEME_PUBLIC_OK ||
+  struct leme_public_value *gestures = NULL, *workspace = NULL, *edges = NULL,
+                           *binds = NULL, *overview = NULL, *special = NULL,
+                           *touch = NULL;
+  if (leme_public_object(b, 6, &gestures) != LEME_PUBLIC_OK ||
       leme_public_object(b, 7, &workspace) != LEME_PUBLIC_OK ||
       put_enum(b, workspace, LEME_PUBLIC_TEXT("mode"),
                leme_choice_gesture_mode[settings->mode]) != LEME_PUBLIC_OK ||
@@ -379,6 +456,48 @@ static enum leme_public_status gestures_value(struct leme_public_builder *b,
       leme_public_put_number(b, edges, LEME_PUBLIC_TEXT("step"),
                              config->gestures.edges.step) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("edges"), edges) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object(b, 4, &binds) != LEME_PUBLIC_OK ||
+      put_enum(b, binds, LEME_PUBLIC_TEXT("fire"),
+               leme_choice_gesture_fire[config->gestures.binds.fire]) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, binds, LEME_PUBLIC_TEXT("distance"),
+                             config->gestures.binds.distance) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, binds, LEME_PUBLIC_TEXT("scale"),
+                             config->gestures.binds.scale) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, binds, LEME_PUBLIC_TEXT("scroll"),
+                             config->gestures.binds.scroll) != LEME_PUBLIC_OK ||
+      leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("binds"), binds) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object(b, 2, &overview) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, overview, LEME_PUBLIC_TEXT("distance"),
+                             config->gestures.overview.distance) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, overview, LEME_PUBLIC_TEXT("threshold"),
+                             config->gestures.overview.threshold) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("overview"),
+                             overview) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 2, &special) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, special, LEME_PUBLIC_TEXT("distance"),
+                             config->gestures.special.distance) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_number(b, special, LEME_PUBLIC_TEXT("threshold"),
+                             config->gestures.special.threshold) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("special"),
+                             special) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 3, &touch) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, touch, LEME_PUBLIC_TEXT("edge"),
+                             config->gestures.touch.edge) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, touch, LEME_PUBLIC_TEXT("start_distance"),
+                             config->gestures.touch.start_distance) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_int(b, touch, LEME_PUBLIC_TEXT("finger_wait"),
+                          config->gestures.touch.finger_wait) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("touch"), touch) !=
           LEME_PUBLIC_OK)
     return leme_public_builder_status(b);
   *out = gestures;

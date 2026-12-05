@@ -10,7 +10,8 @@ LEME_COMMAND(FOCUS_PREVIOUS_VIEW, "focus_previous_view", "", CANCELS_GRAB, )
 LEME_COMMAND(FOCUS_URGENT, "focus_urgent", "", 0, )
 LEME_COMMAND(MOVE_DIRECTION, "move", "left|right|up|down [PIXELS]", NEEDS_VIEW,
              ARG_DIRECTION ARG_PIXELS(40))
-LEME_COMMAND(MOVE_VIEW_TO_TAG, "move_view_to_tag", "next|previous|ID [follow]",
+LEME_COMMAND(MOVE_VIEW_TO_TAG, "move_view_to_tag",
+             "next|previous|ID|special[:NAME] [follow]",
              NEEDS_TAGS | NEEDS_VIEW | STICKY_ROOT,
              ARG_TAG_OR_STEP ARG_KEYWORD("follow", follow))
 LEME_COMMAND(FOCUS_OUTPUT, "focus_output", "left|right|up|down|NAME", 0,
@@ -82,13 +83,17 @@ LEME_COMMAND(OUTPUT_TOGGLE, "output_toggle", "NAME", LOCKED_ALLOWED,
              ARG_NAME(false))
 LEME_COMMAND(OUTPUT_POWER, "output_power", "NAME on|off|toggle", LOCKED_ALLOWED,
              ARG_NAME(false) ARG_CHOICE(leme_command_switches, output_switch))
+LEME_COMMAND(ROTATION_LOCK, "rotation_lock", "on|off|toggle", LOCKED_ALLOWED,
+             ARG_CHOICE(leme_command_switches, output_switch))
 LEME_COMMAND(ACT, "act", "EXPRESSION", LOCAL_ONLY, ARG_TEXT)
 LEME_COMMAND(PASS, "pass", "APP", LOCAL_ONLY | LOCKED_REFUSED,
              ARG_NAME(false))
 LEME_COMMAND(MOVE_TAG, "move_tag", "next|previous|ID",
              NEEDS_TAGS | CANCELS_GRAB, ARG_TAG_OR_STEP)
-LEME_COMMAND(TOGGLE_OVERVIEW, "toggle_overview", "",
-             NEEDS_TAGS | CANCELS_GRAB | LOCKED_REFUSED, )
+LEME_COMMAND(TOGGLE_OVERVIEW, "toggle_overview", "[grid|strip]",
+             NEEDS_TAGS | CANCELS_GRAB | LOCKED_REFUSED, ARG_NAME(true))
+LEME_COMMAND(TOGGLE_SPECIAL, "toggle_special", "[NAME]",
+             NEEDS_TAGS | CANCELS_GRAB | LOCKED_REFUSED, ARG_NAME(true))
 LEME_COMMAND(OVERVIEW, "overview", "left|right|up|down|lift|accept|cancel",
              LOCKED_REFUSED, ARG_CHOICE(leme_command_overview, overview))
 LEME_COMMAND(OVERVIEW_SELECT, "overview_select", "ID", LOCKED_REFUSED, ARG_TAG)

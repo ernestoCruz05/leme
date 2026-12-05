@@ -14,6 +14,14 @@
 #include <wlr/types/wlr_keyboard.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
 
+static enum leme_edge_side leme_config_parse_edge_side(const char *name) {
+  return strcasecmp(name, "left") == 0     ? LEME_EDGE_LEFT
+         : strcasecmp(name, "right") == 0  ? LEME_EDGE_RIGHT
+         : strcasecmp(name, "top") == 0    ? LEME_EDGE_TOP
+         : strcasecmp(name, "bottom") == 0 ? LEME_EDGE_BOTTOM
+                                           : LEME_EDGE_NONE;
+}
+
 static bool leme_config_parse_trigger(const char *text,
                                       struct leme_binding *binding) {
   char *copy = strdup(text);
@@ -32,6 +40,8 @@ static bool leme_config_parse_trigger(const char *text,
   binding->fingers = 0;
   binding->direction = LEME_GESTURE_NONE;
   binding->edge = LEME_EDGE_NONE;
+  binding->half = LEME_EDGE_WHOLE;
+  binding->source = LEME_SOURCE_ANY;
   binding->switch_kind = LEME_SWITCH_NONE;
   binding->switch_on = false;
   separator = strrchr(copy, '+');
@@ -73,6 +83,13 @@ static bool leme_config_parse_trigger(const char *text,
   }
   binding->keysym = XKB_KEY_NoSymbol;
   char *gesture = NULL;
+  if (strncasecmp(key, "touch:", 6) == 0) {
+    binding->source = LEME_SOURCE_TOUCH;
+    key += 6;
+  } else if (strncasecmp(key, "pad:", 4) == 0) {
+    binding->source = LEME_SOURCE_PAD;
+    key += 4;
+  }
   if (strncasecmp(key, "swipe:", 6) == 0) {
     binding->trigger = LEME_BINDING_SWIPE;
     gesture = key + 6;
@@ -88,6 +105,19 @@ static bool leme_config_parse_trigger(const char *text,
   } else if (strncasecmp(key, "switch:", 7) == 0) {
     binding->trigger = LEME_BINDING_SWITCH;
     gesture = key + 7;
+  } else if (strncasecmp(key, "scroll:", 7) == 0) {
+    binding->trigger = LEME_BINDING_SCROLL;
+    gesture = key + 7;
+  } else if (strncasecmp(key, "screen:", 7) == 0) {
+    binding->trigger = LEME_BINDING_SCREEN;
+    gesture = key + 7;
+  }
+  if (binding->source != LEME_SOURCE_ANY &&
+      binding->trigger != LEME_BINDING_SWIPE &&
+      binding->trigger != LEME_BINDING_PINCH &&
+      binding->trigger != LEME_BINDING_HOLD) {
+    free(copy);
+    return false;
   }
   if (gesture == NULL) {
     binding->keysym =
@@ -114,19 +144,30 @@ static bool leme_config_parse_trigger(const char *text,
     free(copy);
     return valid;
   }
-  if (binding->trigger == LEME_BINDING_EDGE) {
+  if (binding->trigger == LEME_BINDING_SCREEN) {
     binding->fingers = 1;
-    if (strcasecmp(gesture, "left") == 0) {
-      binding->edge = LEME_EDGE_LEFT;
-    } else if (strcasecmp(gesture, "right") == 0) {
-      binding->edge = LEME_EDGE_RIGHT;
-    } else if (strcasecmp(gesture, "top") == 0) {
-      binding->edge = LEME_EDGE_TOP;
-    } else if (strcasecmp(gesture, "bottom") == 0) {
-      binding->edge = LEME_EDGE_BOTTOM;
-    } else {
-      valid = false;
+    binding->edge = leme_config_parse_edge_side(gesture);
+    const bool flat =
+        binding->edge == LEME_EDGE_TOP || binding->edge == LEME_EDGE_BOTTOM;
+    if (direction != NULL) {
+      binding->half = strcasecmp(direction, flat ? "left" : "top") == 0
+                          ? LEME_EDGE_FIRST
+                      : strcasecmp(direction, flat ? "right" : "bottom") == 0
+                          ? LEME_EDGE_SECOND
+                          : LEME_EDGE_WHOLE;
     }
+    valid = valid && binding->edge != LEME_EDGE_NONE &&
+            (direction == NULL || binding->half != LEME_EDGE_WHOLE);
+    free(copy);
+    return valid;
+  }
+  if (binding->trigger == LEME_BINDING_SCROLL) {
+    valid = valid && direction == NULL;
+    direction = gesture;
+  } else if (binding->trigger == LEME_BINDING_EDGE) {
+    binding->fingers = 1;
+    binding->edge = leme_config_parse_edge_side(gesture);
+    valid = valid && binding->edge != LEME_EDGE_NONE;
   } else {
     const uint32_t least = binding->trigger == LEME_BINDING_SWIPE   ? 3
                            : binding->trigger == LEME_BINDING_PINCH ? 2
@@ -179,8 +220,15 @@ static bool leme_config_parse_trigger(const char *text,
                  : binding->direction == LEME_GESTURE_LEFT ||
                        binding->direction == LEME_GESTURE_RIGHT);
     break;
+  case LEME_BINDING_SCROLL:
+    valid = valid && (binding->direction == LEME_GESTURE_UP ||
+                      binding->direction == LEME_GESTURE_DOWN ||
+                      binding->direction == LEME_GESTURE_LEFT ||
+                      binding->direction == LEME_GESTURE_RIGHT);
+    break;
   case LEME_BINDING_KEY:
   case LEME_BINDING_SWITCH:
+  case LEME_BINDING_SCREEN:
     break;
   }
   free(copy);
@@ -201,6 +249,7 @@ bool leme_config_bindings_overlap(const struct leme_binding *first,
            first->switch_on == second->switch_on;
   }
   return first->fingers == second->fingers && first->edge == second->edge &&
+         first->half == second->half && first->source == second->source &&
          (first->direction == second->direction ||
           first->direction == LEME_GESTURE_NONE ||
           second->direction == LEME_GESTURE_NONE);
@@ -440,19 +489,24 @@ bool leme_config_parse_bind_block(struct leme_config *config,
     if (!leme_config_parse_trigger(entry->name, binding)) {
       const char *what = "key specification";
       struct leme_reject_extra extra = {0};
-      if (binding->trigger == LEME_BINDING_SWITCH) {
+      if (binding->trigger == LEME_BINDING_SWITCH &&
+          binding->source == LEME_SOURCE_ANY) {
         what = "switch";
         extra.help = binding->modifiers != 0
                          ? "switch bindings take no modifiers"
                          : "switches are switch:lid and switch:tablet, each "
                            "with on or off";
-      } else if (binding->trigger != LEME_BINDING_KEY) {
+      } else if (binding->trigger != LEME_BINDING_KEY ||
+                 binding->source != LEME_SOURCE_ANY) {
         what = "gesture";
         extra.help =
             "gestures are swipe:3-5 with up, down, left or right, "
             "pinch:2-5 with in or out, hold:1-5 or hold:1-5:begin, edge:left or "
-            "edge:right with up or down, and edge:top or "
-            "edge:bottom with left or right";
+            "edge:right with up or down, edge:top or "
+            "edge:bottom with left or right, scroll with up, down, left "
+            "or right, and screen:top, screen:bottom, screen:left or "
+            "screen:right with an optional half; touch: or pad: in front of "
+            "swipe, pinch and hold limits them to that device";
       }
       if (!leme_config_reject_detailed(config, entry, -1, &extra,
                                        "invalid %s %s", what, entry->name)) {
@@ -461,10 +515,13 @@ bool leme_config_parse_bind_block(struct leme_config *config,
       }
       continue;
     }
-    if (binding->trigger != LEME_BINDING_KEY && entry->params_len > 0 &&
-        strcmp(entry->params[0], "repeat") == 0) {
-      if (!leme_config_reject(config, entry, 0,
-                              "repeat only works on key bindings")) {
+    const bool stepped = binding->trigger == LEME_BINDING_SWIPE &&
+                         binding->direction != LEME_GESTURE_NONE;
+    if (binding->trigger != LEME_BINDING_KEY && !stepped &&
+        entry->params_len > 0 && strcmp(entry->params[0], "repeat") == 0) {
+      if (!leme_config_reject(
+              config, entry, 0,
+              "repeat only works on keys and swipes with a direction")) {
         free(binding_directives);
         return false;
       }
@@ -472,13 +529,14 @@ bool leme_config_parse_bind_block(struct leme_config *config,
     }
     const uint32_t swipe_fingers = config->gestures.workspace_switch.fingers;
     if (binding->trigger == LEME_BINDING_SWIPE && swipe_fingers != 0 &&
-        binding->fingers == swipe_fingers &&
+        binding->fingers == swipe_fingers && binding->modifiers == 0 &&
         binding->direction != LEME_GESTURE_UP &&
         binding->direction != LEME_GESTURE_DOWN) {
-      char help[64];
+      char help[96];
       (void)snprintf(help, sizeof(help),
                      "the tag swipe uses %" PRIu32
-                     "-finger left and right swipes",
+                     "-finger left and right swipes; add a modifier to bind "
+                     "them",
                      swipe_fingers);
       const struct leme_reject_extra extra = {.help = help};
       if (!leme_config_reject_detailed(config, entry, -1, &extra,
@@ -716,6 +774,8 @@ static bool leme_config_materialize_mode(struct leme_config *config,
     mode->bindings[index].fingers = source->fingers;
     mode->bindings[index].direction = source->direction;
     mode->bindings[index].edge = source->edge;
+    mode->bindings[index].half = source->half;
+    mode->bindings[index].source = source->source;
     mode->bindings[index].switch_kind = source->switch_kind;
     mode->bindings[index].switch_on = source->switch_on;
     mode->bindings[index].lineno = source->lineno;

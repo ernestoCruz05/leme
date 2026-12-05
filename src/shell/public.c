@@ -54,8 +54,7 @@ static bool visible(const struct leme_view *view) {
   const struct leme_tag *tag = leme_ownership_tag(view);
   if (tag == NULL)
     return leme_view_is_sticky(view);
-  if (tag->owner == NULL || tag->owner->focused_is_candidate ||
-      tag->id != tag->owner->focused_id)
+  if (!leme_tag_drawn(tag))
     return false;
   const struct leme_view *candidate = NULL;
   wl_list_for_each(candidate, &tag->views, tag_link) {
@@ -100,7 +99,7 @@ static enum leme_public_status owner_value(struct leme_public_builder *b,
                                            struct leme_public_value **out) {
   const struct leme_public_model *model = view->server->public_model;
   struct leme_public_value *owner = NULL;
-  if (leme_public_object(b, 3, &owner) != LEME_PUBLIC_OK)
+  if (leme_public_object(b, 4, &owner) != LEME_PUBLIC_OK)
     return leme_public_builder_status(b);
   const bool assigned =
       view->mapped && leme_ownership_kind(view) != LEME_VIEW_OWNER_NONE;
@@ -108,12 +107,19 @@ static enum leme_public_status owner_value(struct leme_public_builder *b,
   const bool scratchpad = assigned && leme_view_is_scratchpad(view);
   if (assigned && !sticky && !scratchpad && leme_ownership_tag(view) == NULL)
     return leme_public_fail(b, LEME_PUBLIC_INVALID);
+  const struct leme_tag *owning = assigned ? leme_ownership_tag(view) : NULL;
+  const bool special = owning != NULL && leme_tag_id_special(owning->id);
   const char *kind = !assigned    ? "unassigned"
                      : sticky     ? "sticky"
                      : scratchpad ? "scratchpad"
+                     : special    ? "special"
                                   : "tag";
   if (leme_public_put_cstr(b, owner, LEME_PUBLIC_TEXT("kind"), kind) !=
           LEME_PUBLIC_OK ||
+      leme_public_put_cstr(
+          b, owner, LEME_PUBLIC_TEXT("special_name"),
+          special ? leme_config_special_name(view->server->config, owning->id)
+                  : NULL) != LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, owner, LEME_PUBLIC_TEXT("scratchpad_name"),
                            scratchpad ? view->scratchpad_name : NULL) !=
           LEME_PUBLIC_OK ||
@@ -183,6 +189,7 @@ static enum leme_public_status view_value(struct leme_public_builder *b,
   const struct leme_output *output =
       view->mapped ? leme_ownership_effective_output(view) : NULL;
   const struct leme_tag *tag = view->mapped ? leme_ownership_tag(view) : NULL;
+  const bool ring = tag != NULL && !leme_tag_id_special(tag->id);
   const struct wlr_xwayland_surface *xsurface =
       view->kind == LEME_VIEW_XWAYLAND ? view->xwayland_surface : NULL;
   struct leme_public_value *record = NULL, *id = NULL, *owner = NULL,
@@ -240,8 +247,8 @@ static enum leme_public_status view_value(struct leme_public_builder *b,
       put_output_ref(b, record, LEME_PUBLIC_TEXT("output"), model, output, 0) !=
           LEME_PUBLIC_OK ||
       put_output_ref(b, record, LEME_PUBLIC_TEXT("tag"), model,
-                     tag == NULL ? NULL : output,
-                     tag == NULL ? 0 : tag->id) != LEME_PUBLIC_OK ||
+                     ring ? output : NULL,
+                     ring ? tag->id : 0) != LEME_PUBLIC_OK ||
       put_view_ref(b, record, LEME_PUBLIC_TEXT("parent"), model,
                    parent_view(view)) != LEME_PUBLIC_OK ||
       put_container(b, record, view) != LEME_PUBLIC_OK ||

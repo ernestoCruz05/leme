@@ -536,8 +536,8 @@ static void leme_input_handle_pointer_destroy(struct wl_listener *listener,
   struct leme_server *server = pointer->server;
 
   (void)data;
-  if (server->gesture_route.pointer != NULL &&
-      &server->gesture_route.pointer->base == pointer->device) {
+  if (server->gesture_route.device != NULL &&
+      server->gesture_route.device == pointer->device) {
     leme_input_gesture_cancel(server);
   }
   wlr_cursor_detach_input_device(server->cursor, pointer->device);

@@ -107,9 +107,9 @@ exits when the watch ends with an error or the compositor closes the socket.
 
 ## Live settings
 
-`set-config` changes style, cursor, pointer, gesture, output, publication and
-`desktop.minimized_strip` settings without editing the file. A reload puts the
-file's values back.
+`set-config` changes style, cursor, pointer, touch, gesture, output,
+publication and `desktop.minimized_strip` settings without editing the file. A
+reload puts the file's values back.
 
 ```sh
 timao get config effective style gap_outer

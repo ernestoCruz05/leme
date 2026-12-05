@@ -273,7 +273,7 @@ static enum leme_public_status session_value(struct leme_public_builder *b,
     active = config->keyboard_layouts[server->keyboard_layout].name;
     variant = config->keyboard_layouts[server->keyboard_layout].variant;
   }
-  if (leme_public_object(b, 6, &record) != LEME_PUBLIC_OK ||
+  if (leme_public_object(b, 7, &record) != LEME_PUBLIC_OK ||
       (managed
            ? leme_public_ref_value(b, server->public_model, LEME_PUBLIC_VIEW,
                                    view->public_meta.id, 0, &focused_view)
@@ -291,6 +291,8 @@ static enum leme_public_status session_value(struct leme_public_builder *b,
                                   server->session->active)
            : leme_public_put_null(b, record, LEME_PUBLIC_TEXT("active"))) !=
           LEME_PUBLIC_OK ||
+      leme_public_put_bool(b, record, LEME_PUBLIC_TEXT("rotation_locked"),
+                           leme_rotation_locked(server)) != LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("mode"),
                            server->active_mode == NULL
                                ? "common"

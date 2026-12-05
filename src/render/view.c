@@ -13,6 +13,7 @@
 #include "protocols/decoration.h"
 #include "protocols/session.h"
 #include "shell/rules.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "shell/container.h"
 #include "workspace/tag.h"
@@ -66,10 +67,15 @@ leme_render_view_parent(const struct leme_view *view) {
       }
     }
   }
-  return leme_view_geometry_owner(view) != LEME_VIEW_GEOMETRY_TAG_LAYOUT ||
-                 view->detached || view->fullscreen
-             ? view->server->scene_floating
-             : view->server->scene_tiled;
+  const bool floating =
+      leme_view_geometry_owner(view) != LEME_VIEW_GEOMETRY_TAG_LAYOUT ||
+      view->detached || view->fullscreen;
+  struct wlr_scene_tree *special = leme_special_parent(view, floating);
+
+  if (special != NULL) {
+    return special;
+  }
+  return floating ? view->server->scene_floating : view->server->scene_tiled;
 }
 
 /*
@@ -518,7 +524,8 @@ bool leme_render_view_presentation_hidden(const struct leme_view *view) {
   const struct leme_render_view_animation *state = view->animation_state;
 
   return view->open_animation_pending || (state != NULL && state->moving) ||
-         leme_render_workspace_transition_hides_view(view);
+         leme_render_workspace_transition_hides_view(view) ||
+         leme_special_hides(view);
 }
 
 static float leme_render_view_effective_opacity(const struct leme_view *view) {
@@ -1660,8 +1667,8 @@ leme_render_view_snapshot(const struct leme_view *view,
     LEME_RENDER_VIEW_PART_CONTENT = LEME_ARRAY_LENGTH(view->border),
     LEME_RENDER_VIEW_PART_TITLEBAR,
     LEME_RENDER_VIEW_PART_SHELL,
-    LEME_RENDER_VIEW_PART_COUNT = LEME_RENDER_VIEW_PART_SHELL +
-        LEME_RENDER_VIEW_SHELL_MAX,
+    LEME_RENDER_VIEW_PART_COUNT =
+        LEME_RENDER_VIEW_PART_SHELL + LEME_RENDER_VIEW_SHELL_MAX,
   };
   struct leme_animation_part parts[LEME_RENDER_VIEW_PART_COUNT] = {0};
   const struct wlr_scene_tree *titlebar = leme_desk_decoration_tree(view);

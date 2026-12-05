@@ -29,6 +29,7 @@
 #include "core/session_environment.h"
 #include "workspace/tag.h"
 #include "protocols/tearing.h"
+#include "input/ime.h"
 #include "input/input.h"
 #include "protocols/input.h"
 #include "shell/view.h"
@@ -58,6 +59,7 @@ static void leme_server_handle_session_active(struct wl_listener *listener,
   if (server->session != NULL) {
     leme_render_handle_session_active(server, server->session->active);
   }
+  leme_rotation_refresh(server);
 }
 
 static const int leme_server_signals[] = {SIGINT, SIGTERM, SIGHUP};
@@ -244,6 +246,10 @@ bool leme_server_init(struct leme_server *server) {
     wlr_log(WLR_ERROR, "%s", "leme: failed to create cursor");
     return false;
   }
+  server->ime = leme_ime_create(server);
+  if (server->ime == NULL) {
+    wlr_log(WLR_ERROR, "%s", "leme: failed to create input method support");
+  }
   if (!leme_input_protocols_init(server)) {
     return false;
   }
@@ -374,6 +380,8 @@ void leme_server_finish(struct leme_server *server) {
   leme_session_finish(server);
   leme_data_finish(server);
   leme_input_protocols_finish(server);
+  leme_ime_destroy(server->ime);
+  server->ime = NULL;
   leme_input_finish(server);
   leme_view_finish(server);
   leme_layer_finish(server);

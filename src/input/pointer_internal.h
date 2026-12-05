@@ -81,6 +81,12 @@ extern const struct wlr_pointer_grab_interface leme_pointer_grab_interface;
 struct leme_pointer_settings
 leme_input_pointer_settings(const struct leme_config *config,
                             const char *device_name);
+bool leme_input_pointer_button(struct leme_server *server, uint32_t time_msec,
+                               uint32_t button,
+                               enum wl_pointer_button_state state);
+void leme_input_pointer_warp(struct leme_server *server,
+                             struct wlr_input_device *device,
+                             uint32_t time_msec, double lx, double ly);
 void leme_input_process_motion(struct leme_server *server, uint32_t time_msec,
                                struct leme_render_hit *result,
                                bool allow_view_focus);

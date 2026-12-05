@@ -6,6 +6,7 @@
 #include "shell/ownership.h"
 #include "shell/container.h"
 #include "shell/policy.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "workspace/tag.h"
 
@@ -105,7 +106,7 @@ static void leme_output_home_remember(struct leme_output *output) {
   }
   home->tags = entries;
   home->tag_count = count;
-  home->focused_id = tags->focused_id;
+  home->focused_id = leme_tags_ring_focus(tags);
 }
 
 static void leme_output_home_reanchor(struct leme_view *view,
@@ -123,6 +124,29 @@ static void leme_output_home_reanchor(struct leme_view *view,
   }
   view->box = leme_view_policy_reanchor_box(view->box, from, to);
   leme_render_view_set_box(view, view->box);
+}
+
+bool leme_output_home_move_special(struct leme_output *from,
+                                   struct leme_output *to, uint16_t id) {
+  struct leme_tags *source = leme_output_tags(from);
+  struct leme_tags *destination = leme_output_tags(to);
+  struct leme_view *view = NULL;
+
+  if (source == NULL || destination == NULL ||
+      !leme_tags_exchange_special(destination, source, id)) {
+    return false;
+  }
+  const struct leme_tag *tag = destination->table[id];
+
+  wl_list_for_each(view, &tag->views, tag_link) {
+    if (view->fullscreen && view->floating) {
+      view->saved_box = leme_view_policy_reanchor_box(
+          view->saved_box, from->usable_box, to->usable_box);
+    }
+    leme_output_home_reanchor(view, from->usable_box, to->usable_box,
+                              tag->layout.kind);
+  }
+  return true;
 }
 
 void leme_output_home_init(struct leme_server *server) {
@@ -154,7 +178,17 @@ void leme_output_home_evacuate(struct leme_output *from,
   if (tracked) {
     leme_output_home_remember(from);
   }
-  for (uint16_t id = 1; id <= source->max_tags; id++) {
+  for (uint16_t id = 1; id != 0; id = leme_tags_next_id(source, id)) {
+    const bool special = leme_tag_id_special(id);
+
+    if (special && leme_tags_drawn_special(source) == id) {
+      leme_special_dismiss(from);
+    }
+    if (special && !wl_list_empty(&source->table[id]->views) &&
+        wl_list_empty(&destination->table[id]->views) &&
+        leme_output_home_move_special(from, to, id)) {
+      continue;
+    }
     while (source->table[id] != NULL &&
            !wl_list_empty(&source->table[id]->views)) {
       if (!wl_list_empty(&source->table[id]->containers)) {
@@ -180,7 +214,7 @@ void leme_output_home_evacuate(struct leme_output *from,
       bool adopted;
 
       view->home_output = NULL;
-      if (home == NULL && tracked) {
+      if (home == NULL && tracked && !special) {
         home = strdup(from->wlr_output->name);
         home_tag = id;
       }
@@ -260,7 +294,7 @@ bool leme_output_home_restore(struct leme_output *output, const char *name) {
   for (size_t index = 0; index < home->tag_count; index++) {
     const uint16_t id = home->tags[index].id;
 
-    if (id <= tags->max_tags && tags->table[id] != NULL) {
+    if (leme_tags_id_valid(tags, id) && tags->table[id] != NULL) {
       (void)leme_tag_set_layout(tags->table[id], home->tags[index].kind);
     }
   }

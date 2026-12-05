@@ -4,6 +4,8 @@
 #include "protocols/session.h"
 #include "public/model.h"
 #include "public/value-internal.h"
+#include "shell/view.h"
+#include "workspace/public.h"
 
 #include <stdalign.h>
 #include <stdlib.h>
@@ -173,6 +175,55 @@ static const char *transform_name(enum wl_output_transform transform) {
   return NULL;
 }
 
+static int64_t special_count(const struct leme_tag *tag) {
+  const struct leme_view *view = NULL;
+  int64_t count = 0;
+  wl_list_for_each(view, &tag->views, tag_link) {
+    if (view->mapped && !view->unmanaged && view->public_meta.ever_mapped)
+      ++count;
+  }
+  return count;
+}
+
+static enum leme_public_status specials_value(struct leme_public_builder *b,
+                                              const struct leme_output *output,
+                                              struct leme_public_value **out) {
+  const struct leme_tags *tags = &output->tags;
+  struct leme_public_value *array = NULL;
+  size_t listed = 0;
+  for (uint16_t id = LEME_TAG_SPECIAL; id <= LEME_TAG_SPECIAL_LAST; ++id) {
+    if (tags->table[id] == NULL)
+      return leme_public_fail(b, LEME_PUBLIC_INVALID);
+    if (tags->focused_id == id || special_count(tags->table[id]) > 0)
+      ++listed;
+  }
+  if (leme_public_array(b, listed, &array) != LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
+  for (uint16_t id = LEME_TAG_SPECIAL, slot = 0; id <= LEME_TAG_SPECIAL_LAST;
+       ++id) {
+    const struct leme_tag *tag = tags->table[id];
+    const int64_t count = special_count(tag);
+    struct leme_public_value *special = NULL;
+    if (tags->focused_id != id && count == 0)
+      continue;
+    if (leme_public_object(b, 4, &special) != LEME_PUBLIC_OK ||
+        leme_public_put_cstr(b, special, LEME_PUBLIC_TEXT("name"),
+                             leme_config_special_name(output->server->config,
+                                                      id)) != LEME_PUBLIC_OK ||
+        leme_public_put_bool(b, special, LEME_PUBLIC_TEXT("shown"),
+                             tags->focused_id == id) != LEME_PUBLIC_OK ||
+        leme_public_put_int(b, special, LEME_PUBLIC_TEXT("view_count"),
+                            count) != LEME_PUBLIC_OK ||
+        leme_public_put_cstr(b, special, LEME_PUBLIC_TEXT("layout"),
+                             leme_layout_public_name(tag->layout.kind)) !=
+            LEME_PUBLIC_OK ||
+        leme_public_array_set(b, array, slot++, special) != LEME_PUBLIC_OK)
+      return leme_public_builder_status(b);
+  }
+  *out = array;
+  return LEME_PUBLIC_OK;
+}
+
 static enum leme_public_status output_value(struct leme_public_builder *b,
                                             const struct leme_output *output,
                                             struct leme_public_value **out) {
@@ -200,13 +251,16 @@ static enum leme_public_status output_value(struct leme_public_builder *b,
                                .height = device->current_mode->height,
                                .refresh = device->current_mode->refresh};
   }
-  const uint16_t active = output->tags.focused_id;
+  const uint16_t active = leme_tags_ring_focus(&output->tags);
+  struct leme_public_value *special = NULL;
+  if (specials_value(b, output, &special) != LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
   if ((active == 0 || active > output->tags.max_tags
            ? leme_public_null(b, &tag)
            : leme_public_ref_value(b, server->public_model, LEME_PUBLIC_TAG,
                                    output->public_id, active, &tag)) !=
           LEME_PUBLIC_OK ||
-      leme_public_object(b, 18, &record) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 19, &record) != LEME_PUBLIC_OK ||
       leme_public_id_value(b, server->public_model, LEME_PUBLIC_OUTPUT,
                            output->public_id, 0, &id) != LEME_PUBLIC_OK ||
       mode_value(b, mode, false, &current) != LEME_PUBLIC_OK ||
@@ -248,7 +302,9 @@ static enum leme_public_status output_value(struct leme_public_builder *b,
       leme_public_object_set(b, record, LEME_PUBLIC_TEXT("modes"), modes) !=
           LEME_PUBLIC_OK ||
       leme_public_object_set(b, record, LEME_PUBLIC_TEXT("active_tag"), tag) !=
-          LEME_PUBLIC_OK)
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, record, LEME_PUBLIC_TEXT("special_tags"),
+                             special) != LEME_PUBLIC_OK)
     return leme_public_builder_status(b);
   *out = record;
   return LEME_PUBLIC_OK;

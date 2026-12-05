@@ -14,9 +14,10 @@ positive integers unless a row says otherwise.
 | `focus_previous_tag [occupied]` | previous tag, wrapping; `occupied` skips empty tags |
 | `focus_tag ID` | tag `ID` |
 | `focus_last_tag` | the tag you were on before |
-| `move_view_to_tag next\|previous\|ID [follow]` | moves the focused window to a tag; `follow` goes with it |
+| `move_view_to_tag next\|previous\|ID\|special[:NAME] [follow]` | moves the focused window to a tag or to a special tag; `follow` goes with it |
 | `move_tag next\|previous\|ID` | moves the current tag to another slot |
-| `toggle_overview` | opens or closes the [tag overview](../configuration/tags.md#overview) |
+| `toggle_overview [grid\|strip]` | opens or closes the [tag overview](../configuration/tags.md#overview), in the configured layout or the one given |
+| `toggle_special [NAME]` | shows or hides the [special tag](../configuration/tags.md#special-tags) without a name, or a named one |
 | `overview left\|right\|up\|down\|lift\|accept\|cancel` | moves the selection, lifts or drops a tag, goes to it, or closes the open overview |
 | `overview_select ID` | selects tag `ID` in the open overview |
 | `overview_swap ID` | swaps the selected tag with tag `ID` |
@@ -48,6 +49,7 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 | `output_enable NAME` | turns a disabled output on and returns its windows |
 | `output_toggle NAME` | disables an enabled output, enables a disabled one |
 | `output_power NAME on\|off\|toggle` | turns the screen on or off and leaves its windows on its tags |
+| `rotation_lock on\|off\|toggle` | stops or resumes [automatic rotation](../configuration/outputs.md#automatic-rotation) |
 
 `NAME` is a connector name.
 
@@ -63,7 +65,7 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 ## Gestures
 
 These only work on a [swipe binding](../configuration/keybindings.md#gestures)
-without a direction, such as `swipe:4 gesture_move`.
+without a direction, such as `SUPER+swipe:4 gesture_move`.
 
 | Command | Effect |
 | --- | --- |

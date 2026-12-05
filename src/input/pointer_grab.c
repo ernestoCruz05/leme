@@ -1060,28 +1060,55 @@ bool leme_input_pointer_grabbing(const struct leme_server *server,
          server->pointer_grab->view == view;
 }
 
+static bool leme_input_pointer_grab_touch(struct leme_server *server,
+                                          const struct leme_view *view,
+                                          struct wlr_surface *origin,
+                                          uint32_t serial) {
+  struct wlr_touch_point *point = NULL;
+
+  return !wlr_seat_validate_pointer_grab_serial(server->seat, origin, serial) &&
+         wlr_seat_validate_touch_grab_serial(server->seat, origin, serial,
+                                             &point) &&
+         (view == NULL ||
+          leme_view_from_surface(server, point->surface) == view) &&
+         leme_input_touch_take_pointer(server, point->surface, serial);
+}
+
+static bool leme_input_pointer_grab_settle(struct leme_server *server,
+                                           bool touch, bool started) {
+  if (touch && !started) {
+    leme_input_touch_drop_pointer(server);
+  }
+  return started;
+}
+
 bool leme_input_pointer_grab_start_xdg(
     struct leme_view *view, bool resize,
     uint32_t serial, // NOLINT(bugprone-easily-swappable-parameters)
     uint32_t wlr_edges) {
   struct leme_server *server;
   uint32_t button;
+  bool touch;
 
   if (view == NULL || view->kind != LEME_VIEW_XDG) {
     return false;
   }
   server = view->server;
-  button = server->seat->pointer_state.grab_button;
-  if (leme_view_from_surface(
-          server, server->seat->keyboard_state.focused_surface) != view ||
-      leme_view_from_surface(
-          server, server->seat->pointer_state.focused_surface) != view ||
-      !leme_input_pointer_button_held(server->seat, button) ||
-      !wlr_seat_validate_pointer_grab_serial(server->seat, NULL, serial)) {
+  touch = leme_input_pointer_grab_touch(server, view, NULL, serial);
+  button = touch ? BTN_LEFT : server->seat->pointer_state.grab_button;
+  if (!touch &&
+      (leme_view_from_surface(
+           server, server->seat->keyboard_state.focused_surface) != view ||
+       leme_view_from_surface(
+           server, server->seat->pointer_state.focused_surface) != view ||
+       !leme_input_pointer_button_held(server->seat, button) ||
+       !wlr_seat_validate_pointer_grab_serial(server->seat, NULL, serial))) {
     return false;
   }
-  return leme_input_pointer_grab_start(view, resize, button, wlr_edges, false,
-                                       false);
+  return leme_input_pointer_grab_settle(
+      server, touch,
+      leme_input_pointer_grab_start(view, resize, button, wlr_edges, false,
+                                    false));
 }
 
 bool leme_input_pointer_grab_start_surface(
@@ -1092,14 +1119,19 @@ bool leme_input_pointer_grab_start_surface(
     return false;
   }
   struct wlr_seat *seat = view->server->seat;
-  const uint32_t button = seat->pointer_state.grab_button;
-  if (seat->pointer_state.focused_surface != origin ||
-      !leme_input_pointer_button_held(seat, button) ||
-      !wlr_seat_validate_pointer_grab_serial(seat, origin, serial)) {
+  const bool touch =
+      leme_input_pointer_grab_touch(view->server, NULL, origin, serial);
+  const uint32_t button = touch ? BTN_LEFT : seat->pointer_state.grab_button;
+  if (!touch &&
+      (seat->pointer_state.focused_surface != origin ||
+       !leme_input_pointer_button_held(seat, button) ||
+       !wlr_seat_validate_pointer_grab_serial(seat, origin, serial))) {
     return false;
   }
-  return leme_input_pointer_grab_start(view, resize, button, wlr_edges, false,
-                                       false);
+  return leme_input_pointer_grab_settle(
+      view->server, touch,
+      leme_input_pointer_grab_start(view, resize, button, wlr_edges, false,
+                                    false));
 }
 
 bool leme_input_pointer_grab_start_container_surface(
@@ -1109,17 +1141,25 @@ bool leme_input_pointer_grab_start_container_surface(
   if (container == NULL || origin == NULL) {
     return false;
   }
-  struct wlr_seat *seat = container->tag->owner->server->seat;
-  const uint32_t button = seat->pointer_state.grab_button;
+  struct leme_server *server = container->tag->owner->server;
+  struct wlr_seat *seat = server->seat;
   enum leme_grab_edge edges = LEME_GRAB_EDGE_NONE;
-  if (seat->pointer_state.focused_surface != origin ||
-      !leme_input_pointer_button_held(seat, button) ||
-      !wlr_seat_validate_pointer_grab_serial(seat, origin, serial) ||
-      (resize && (!leme_input_pointer_edges(wlr_edges, &edges) ||
-                  edges == LEME_GRAB_EDGE_NONE))) {
+  if (resize && (!leme_input_pointer_edges(wlr_edges, &edges) ||
+                 edges == LEME_GRAB_EDGE_NONE)) {
     return false;
   }
-  return leme_input_pointer_container_start(container, edges, button, true);
+  const bool touch =
+      leme_input_pointer_grab_touch(server, NULL, origin, serial);
+  const uint32_t button = touch ? BTN_LEFT : seat->pointer_state.grab_button;
+  if (!touch &&
+      (seat->pointer_state.focused_surface != origin ||
+       !leme_input_pointer_button_held(seat, button) ||
+       !wlr_seat_validate_pointer_grab_serial(seat, origin, serial))) {
+    return false;
+  }
+  return leme_input_pointer_grab_settle(
+      server, touch,
+      leme_input_pointer_container_start(container, edges, button, true));
 }
 
 bool leme_input_pointer_grab_start_xwayland(struct leme_view *view, bool resize,

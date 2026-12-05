@@ -14,6 +14,12 @@ enum leme_edge_side {
   LEME_EDGE_BOTTOM,
 };
 
+enum leme_edge_half {
+  LEME_EDGE_WHOLE,
+  LEME_EDGE_FIRST,
+  LEME_EDGE_SECOND,
+};
+
 enum leme_edge_state {
   LEME_EDGE_IDLE,
   LEME_EDGE_PENDING,

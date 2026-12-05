@@ -1,0 +1,3 @@
+ACTION!="remove", SUBSYSTEM=="iio", KERNEL=="iio:device*", TEST=="in_accel_x_raw", \
+  GROUP="input", MODE="0660", \
+  RUN+="/bin/sh -c 'cd /sys%p || exit 0; /bin/chgrp input buffer/enable buffer/length in_accel_hysteresis scan_elements/*_en; /bin/chmod g+w buffer/enable buffer/length in_accel_hysteresis scan_elements/*_en'"

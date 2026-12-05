@@ -81,6 +81,10 @@ bool leme_desk_pixels_rect(struct wlr_scene_tree *tree, struct leme_box box,
       {box.x + box.width - 1, box.y + 1, 1, box.height - 2}};
   for (size_t i = 0; i < (ring ? LEME_ARRAY_LENGTH(edges) : 1); i++) {
     const struct leme_box edge = ring ? edges[i] : box;
+    if (edge.width <= 0 || edge.height <= 0 ||
+        (ring && ((i == 1 && box.height < 2) || (i == 3 && box.width < 2)))) {
+      continue;
+    }
     struct wlr_scene_rect *rect =
         wlr_scene_rect_create(tree, edge.width, edge.height, color);
     if (rect == NULL) {

@@ -7,6 +7,7 @@
 #include "shell/scratchpad.h"
 #include "shell/sticky.h"
 #include "input/swipe_tracker.h"
+#include "input/gesture_axis.h"
 #include "input/gesture_accel.h"
 #include "workspace/tag.h"
 
@@ -40,9 +41,12 @@ struct leme_tearing;
 struct leme_view;
 struct leme_tags;
 struct leme_config_store;
-struct wlr_pointer;
+struct wlr_input_device;
 struct wlr_pointer_gestures_v1;
 struct wlr_virtual_keyboard_manager_v1;
+struct leme_ime;
+struct leme_rotation;
+struct leme_touch_state;
 struct wlr_virtual_pointer_manager_v1;
 
 struct leme_workspace_gesture_state {
@@ -60,8 +64,9 @@ struct leme_workspace_gesture_state {
   size_t ring_count;
   struct leme_swipe_tracker tracker;
   struct leme_gesture_accel accel;
-  struct wlr_pointer *pointer; /* borrowed; cleared by device-destroy cleanup */
-  struct leme_output *output;  /* borrowed; cleared before output destruction */
+  /* borrowed; cleared by device-destroy cleanup */
+  struct wlr_input_device *device;
+  struct leme_output *output; /* borrowed; cleared before output destruction */
 };
 
 enum leme_gesture_route {
@@ -70,6 +75,7 @@ enum leme_gesture_route {
   LEME_GESTURE_ROUTE_FORWARD,
   LEME_GESTURE_ROUTE_WORKSPACE,
   LEME_GESTURE_ROUTE_BINDING,
+  LEME_GESTURE_ROUTE_SCRUB,
   LEME_GESTURE_ROUTE_GRAB,
 };
 
@@ -79,14 +85,21 @@ struct leme_gesture_state {
   uint32_t fingers;
   uint32_t modifiers;
   uint32_t begin_msec;
+  enum leme_binding_source source;
   bool workspace;
   bool bindings;
+  bool stepping;
+  bool select;
   double dx;
   double dy;
   double scale;
   double rotation;
+  double progress;
+  enum leme_gesture_axis axis;
+  enum leme_gesture_direction direction;
+  struct leme_swipe_tracker tracker;
   const struct leme_binding *binding;
-  struct wlr_pointer *pointer;
+  struct wlr_input_device *device;
 };
 struct wlr_alpha_modifier_v1;
 struct wlr_compositor;
@@ -173,6 +186,7 @@ struct leme_server {
   struct wl_event_source *binding_repeat_timer;
   struct wl_event_source *cursor_hide_timer;
   bool cursor_hidden;
+  bool cursor_touch;
   const struct leme_binding *binding_repeat;
   int binding_repeat_interval;
   struct wl_list workspace_entries;
@@ -227,6 +241,9 @@ struct leme_server {
   struct leme_mode *active_mode;
   xkb_layout_index_t keyboard_layout;
   struct wlr_virtual_keyboard_manager_v1 *virtual_keyboard_manager;
+  struct leme_ime *ime;
+  struct leme_touch_state *touch;
+  struct leme_rotation *rotation;
   struct wlr_virtual_pointer_manager_v1 *virtual_pointer_manager;
   struct wl_listener new_input;
   struct wl_listener new_virtual_keyboard;
@@ -247,6 +264,8 @@ struct leme_server {
   struct wl_listener cursor_hold_end;
   struct leme_workspace_gesture_state gesture;
   struct leme_gesture_state gesture_route;
+  double scroll_travel[2];
+  bool scroll_bound[2];
   uint32_t typed_msec;
   struct wlr_pointer_gestures_v1 *pointer_gestures;
   struct wl_listener new_output;

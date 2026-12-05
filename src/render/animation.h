@@ -167,5 +167,8 @@ leme_animation_curve_preset(enum leme_animation_curve_preset preset);
 uint32_t
 leme_animation_spring_duration_ms(const struct leme_animation_spring *spring,
                                   double initial_velocity);
+struct leme_animation_spring
+leme_animation_release_spring(enum leme_animation_kind kind,
+                              struct leme_animation_spring spring);
 
 #endif

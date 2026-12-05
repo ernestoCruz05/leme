@@ -1,6 +1,9 @@
 # Limitations
 
-- No touch, tablet, text input or input methods.
+- No stylus or drawing tablet input. What a touchscreen does not do is under
+  [touch limits](../configuration/touch.md#limits).
+- [Input methods](../guides/input-methods.md) reach apps through
+  `text-input-v3` only. `text-input-v1` is not implemented.
 - Touchpad edge bindings need a touchpad that reports its size, and do not work
   when Leme runs inside another compositor.
 - No color management, HDR or DRM leasing.
@@ -9,6 +12,9 @@
 - No terminal swallowing.
 - Multi-monitor support still needs testing on more hardware.
 - A disabled output stays off when the last other monitor is unplugged.
+- [Automatic rotation](../configuration/outputs.md#automatic-rotation) uses one
+  accelerometer, found at startup, and turns the screen without an animation.
+  It does not lock by itself when a keyboard is attached.
 - Portal window sharing needs `xdg-desktop-portal-luminous`;
   `xdg-desktop-portal-wlr` shares whole outputs unless given a custom chooser.
 - Titlebars, maximize and minimize only exist in the experimental

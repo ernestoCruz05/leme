@@ -10,6 +10,7 @@
 #include "shell/ownership_internal.h"
 #include "shell/view.h"
 #include "shell/container.h"
+#include "shell/special.h"
 #include "core/server.h"
 #include "output/output.h"
 #include "overview/overview.h"
@@ -111,7 +112,8 @@ static bool leme_tag_settings_equal(const struct leme_tag_settings *left,
   return left->layout == right->layout && left->drop_mode == right->drop_mode &&
          left->nmaster == right->nmaster && left->has_gap == right->has_gap &&
          left->gap == right->gap && left->mfact == right->mfact &&
-         left->split_ratio == right->split_ratio;
+         left->split_ratio == right->split_ratio &&
+         left->inset == right->inset && left->dim == right->dim;
 }
 
 void leme_tags_apply_settings(struct leme_tags *tags,
@@ -123,7 +125,7 @@ void leme_tags_apply_settings(struct leme_tags *tags,
     return;
   }
   leme_public_server_invalidate(tags->server);
-  for (id = 1; id <= tags->max_tags; id++) {
+  for (id = 1; id != 0; id = leme_tags_next_id(tags, id)) {
     struct leme_tag_settings old_settings;
     struct leme_tag_settings new_settings;
     struct leme_tag *tag = tags->table[id];
@@ -148,7 +150,8 @@ void leme_tags_apply_settings(struct leme_tags *tags,
 
 bool leme_tag_set_layout(struct leme_tag *tag, enum leme_layout_kind kind) {
   if (tag == NULL || kind < LEME_LAYOUT_DWINDLE ||
-      kind > LEME_LAYOUT_CENTERED_MASTER) {
+      kind > LEME_LAYOUT_CENTERED_MASTER ||
+      (leme_tag_id_special(tag->id) && kind == LEME_LAYOUT_DESKTOP)) {
     return false;
   }
   if (tag->layout.kind == kind) {
@@ -258,6 +261,10 @@ bool leme_tags_cycle_layout(struct leme_tags *tags) {
       next = (index + 1) % config->layout_cycle_count;
     }
   }
+  if (leme_tag_id_special(tags->focused_id) &&
+      config->layout_cycle[next] == LEME_LAYOUT_DESKTOP) {
+    next = (next + 1) % config->layout_cycle_count;
+  }
   return leme_tags_set_layout(tags, config->layout_cycle[next]);
 }
 
@@ -275,7 +282,7 @@ static void leme_tag_init(struct leme_tags *tags, struct leme_tag *tag,
                           uint16_t id) {
   struct leme_tag_memory *memory = &tags->memory[id];
 
-  assert(id <= LEME_TAGS_MAX);
+  assert(id <= LEME_TAG_SPECIAL_LAST);
   tag->id = id;
   tag->owner = tags;
   leme_layout_init(&tag->layout, LEME_LAYOUT_DWINDLE);
@@ -301,7 +308,7 @@ static void leme_tag_init(struct leme_tags *tags, struct leme_tag *tag,
 static struct leme_tag *materialize(struct leme_tags *tags, uint16_t id) {
   struct leme_tag *tag;
 
-  if (id == 0 || id > tags->max_tags) {
+  if (!leme_tags_id_valid(tags, id)) {
     return NULL;
   }
   if (tags->table[id] != NULL) {
@@ -359,11 +366,12 @@ bool leme_tags_init(struct leme_tags *tags, uint16_t initial_tags,
                     uint16_t max_tags) {
   uint16_t id;
 
-  if (initial_tags == 0 || initial_tags > max_tags) {
+  if (initial_tags == 0 || initial_tags > max_tags ||
+      max_tags > LEME_TAGS_MAX) {
     return false;
   }
-  tags->table =
-      (struct leme_tag **)calloc((size_t)max_tags + 1, sizeof(*tags->table));
+  tags->table = (struct leme_tag **)calloc((size_t)LEME_TAG_SPECIAL_LAST + 1,
+                                           sizeof(*tags->table));
   if (tags->table == NULL) {
     return false;
   }
@@ -375,14 +383,115 @@ bool leme_tags_init(struct leme_tags *tags, uint16_t initial_tags,
       return false;
     }
   }
+  for (id = LEME_TAG_SPECIAL; id <= LEME_TAG_SPECIAL_LAST; id++) {
+    if (materialize(tags, id) == NULL) {
+      leme_tags_finish(tags);
+      return false;
+    }
+  }
   tags->focused_id = 1;
   return true;
+}
+
+uint16_t leme_tags_next_id(const struct leme_tags *tags, uint16_t id) {
+  if (id < tags->max_tags) {
+    return (uint16_t)(id + 1);
+  }
+  if (id < LEME_TAG_SPECIAL) {
+    return LEME_TAG_SPECIAL;
+  }
+  return id < LEME_TAG_SPECIAL_LAST ? (uint16_t)(id + 1) : 0;
+}
+
+bool leme_tags_id_valid(const struct leme_tags *tags, uint16_t id) {
+  return (id >= 1 && id <= tags->max_tags) || leme_tag_id_special(id);
+}
+
+uint16_t leme_tags_ring_focus(const struct leme_tags *tags) {
+  return leme_tag_id_special(tags->focused_id) ? tags->under_id
+                                               : tags->focused_id;
+}
+
+static bool leme_tags_ring_candidate(const struct leme_tags *tags) {
+  return leme_tag_id_special(tags->focused_id)
+             ? tags->table[tags->under_id] == NULL
+             : tags->focused_is_candidate;
+}
+
+void leme_tags_set_special(struct leme_tags *tags, uint16_t id) {
+  if (tags == NULL || tags->table == NULL || tags->focused_id == id ||
+      (id != 0 && !leme_tag_id_special(id))) {
+    return;
+  }
+  const bool shown = leme_tag_id_special(tags->focused_id);
+
+  if (id != 0) {
+    if (!shown) {
+      tags->under_id = tags->focused_id;
+    }
+    tags->focused_id = id;
+    tags->focused_is_candidate = false;
+  } else if (shown) {
+    tags->focused_id = tags->under_id;
+    tags->focused_is_candidate = tags->table[tags->under_id] == NULL;
+    tags->under_id = 0;
+  } else {
+    return;
+  }
+  leme_publication_invalidate(tags->server);
+}
+
+uint16_t leme_tags_drawn_special(const struct leme_tags *tags) {
+  return leme_tag_id_special(tags->focused_id) ? tags->focused_id
+                                               : tags->special_drawn;
+}
+
+bool leme_tags_exchange_special(struct leme_tags *first,
+                                struct leme_tags *second, uint16_t id) {
+  if (first == NULL || second == NULL || first == second ||
+      !leme_tag_id_special(id) || first->table == NULL ||
+      second->table == NULL || first->table[id] == NULL ||
+      second->table[id] == NULL || leme_tags_drawn_special(first) == id ||
+      leme_tags_drawn_special(second) == id) {
+    return false;
+  }
+  struct leme_tag *moved = first->table[id];
+
+  first->table[id] = second->table[id];
+  second->table[id] = moved;
+  first->table[id]->owner = first;
+  second->table[id]->owner = second;
+  leme_public_server_invalidate(first->server);
+  return true;
+}
+
+bool leme_tag_drawn(const struct leme_tag *tag) {
+  if (tag == NULL || tag->owner == NULL) {
+    return false;
+  }
+  const struct leme_tags *tags = tag->owner;
+
+  if (leme_tag_id_special(tag->id)) {
+    return tags->focused_id == tag->id || tags->special_drawn == tag->id;
+  }
+  return tag->id == leme_tags_ring_focus(tags);
+}
+
+static void leme_tags_leave_special(struct leme_tags *tags) {
+  if (leme_tags_drawn_special(tags) == 0) {
+    return;
+  }
+  if (tags->output != NULL) {
+    leme_special_dismiss(tags->output);
+  }
+  leme_tags_set_special(tags, 0);
+  tags->special_drawn = 0;
 }
 
 void leme_tags_finish(struct leme_tags *tags) {
   uint16_t id;
 
-  for (id = 1; id <= tags->max_tags; id++) {
+  for (id = 1; id != 0; id = leme_tags_next_id(tags, id)) {
     struct leme_view *view;
     struct leme_view *next;
 
@@ -418,14 +527,11 @@ bool leme_tags_can_set_max(const struct leme_tags *tags, uint16_t max_tags) {
 
 bool leme_tags_prepare_set_max(struct leme_tags *tags, uint16_t max_tags,
                                struct leme_tags_resize *resize) {
-  struct leme_tag **table;
-  const size_t count = (size_t)max_tags + 1;
-
   if (tags == NULL || resize == NULL || tags->table == NULL ||
-      !leme_tags_can_set_max(tags, max_tags)) {
+      max_tags > LEME_TAGS_MAX || !leme_tags_can_set_max(tags, max_tags)) {
     return false;
   }
-  if (tags->focused_id > max_tags) {
+  if (leme_tags_ring_focus(tags) > max_tags) {
     uint16_t id;
 
     id = 1;
@@ -440,28 +546,6 @@ bool leme_tags_prepare_set_max(struct leme_tags *tags, uint16_t max_tags,
       .tags = tags,
       .max_tags = max_tags,
   };
-  if (max_tags <= tags->max_tags) {
-    return true;
-  }
-  if (count > SIZE_MAX / sizeof(*table)) {
-    *resize = (struct leme_tags_resize){0};
-    return false;
-  }
-  if (leme_gate_tags_prepare != NULL &&
-      !leme_gate_tags_prepare(LEME_TAGS_PREPARE_RESIZE_ALLOCATION, NULL,
-                              tags)) {
-    *resize = (struct leme_tags_resize){0};
-    return false;
-  }
-  table = (struct leme_tag **)calloc(count, sizeof(*table));
-  if (table == NULL) {
-    *resize = (struct leme_tags_resize){0};
-    return false;
-  }
-  for (size_t index = 0; index <= tags->max_tags; index++) {
-    table[index] = tags->table[index];
-  }
-  resize->table = table;
   return true;
 }
 
@@ -469,7 +553,6 @@ void leme_tags_discard_set_max(struct leme_tags_resize *resize) {
   if (resize == NULL) {
     return;
   }
-  free((void *)resize->table);
   *resize = (struct leme_tags_resize){0};
 }
 
@@ -481,24 +564,23 @@ void leme_tags_commit_set_max(struct leme_tags_resize *resize) {
     return;
   }
   tags = resize->tags;
-  if (resize->table != NULL) {
-    free((void *)tags->table);
-    tags->table = resize->table;
-    resize->table = NULL;
-  }
   tags->max_tags = max_tags;
   leme_public_server_invalidate(tags->server);
   if (tags->previous_valid && tags->previous_id > max_tags) {
     tags->previous_valid = false;
   }
-  if (tags->focused_id > max_tags) {
+  const bool special = leme_tag_id_special(tags->focused_id);
+  uint16_t *focus = special ? &tags->under_id : &tags->focused_id;
+
+  if (*focus > max_tags) {
     leme_render_output_animations_finish(tags->output);
     tags->last_change_direction_valid = false;
-    tags->focused_id = 1;
-    tags->focused_is_candidate = false;
-    while (tags->focused_id <= max_tags &&
-           tags->table[tags->focused_id] == NULL) {
-      tags->focused_id++;
+    *focus = 1;
+    while (*focus <= max_tags && tags->table[*focus] == NULL) {
+      (*focus)++;
+    }
+    if (!special) {
+      tags->focused_is_candidate = false;
     }
   }
   *resize = (struct leme_tags_resize){0};
@@ -510,11 +592,15 @@ leme_tags_focus_id_direction(struct leme_tags *tags, uint16_t id,
   struct leme_tag *tag;
   bool is_candidate;
 
+  if (leme_tag_id_special(id)) {
+    return leme_tags_focus_id(tags, id);
+  }
   if (id == 0 || id > tags->max_tags ||
       (direction != LEME_TAG_CHANGE_FORWARD &&
        direction != LEME_TAG_CHANGE_BACKWARD)) {
     return NULL;
   }
+  leme_tags_leave_special(tags);
   tag = tags->table[id];
   is_candidate = tag == NULL;
   if (tags->focused_id == id) {
@@ -530,9 +616,17 @@ leme_tags_focus_id_direction(struct leme_tags *tags, uint16_t id,
 struct leme_tag *leme_tags_focus_id(struct leme_tags *tags, uint16_t id) {
   enum leme_tag_change_direction direction;
 
+  if (leme_tag_id_special(id)) {
+    if (tags->output != NULL) {
+      leme_special_set(tags->output, id);
+    }
+    leme_tags_set_special(tags, id);
+    return tags->table[id];
+  }
   if (id == 0 || id > tags->max_tags) {
     return NULL;
   }
+  leme_tags_leave_special(tags);
   if (tags->focused_id == id) {
     const bool is_candidate = tags->table[id] == NULL;
 
@@ -548,6 +642,7 @@ bool leme_tags_restore_focus(struct leme_tags *tags, uint16_t id) {
   if (tags == NULL || tags->table == NULL || id == 0 || id > tags->max_tags) {
     return false;
   }
+  leme_tags_leave_special(tags);
   tags->focused_id = id;
   tags->focused_is_candidate = tags->table[id] == NULL;
   tags->previous_valid = false;
@@ -586,6 +681,7 @@ struct leme_tag *leme_tags_step(struct leme_tags *tags,
       direction != LEME_TAG_CHANGE_BACKWARD) {
     return NULL;
   }
+  leme_tags_leave_special(tags);
   wrap_id = leme_tags_backward_wrap_id(tags);
   if (tags->focused_is_candidate) {
     for (count = 0, id = tags->focused_id; count < tags->max_tags; count++) {
@@ -630,6 +726,7 @@ leme_tags_step_occupied(struct leme_tags *tags,
       direction != LEME_TAG_CHANGE_BACKWARD) {
     return NULL;
   }
+  leme_tags_leave_special(tags);
   for (count = 1, id = tags->focused_id; count < tags->max_tags; count++) {
     id = direction > 0 ? (id == tags->max_tags ? 1 : id + 1)
                        : (id == 1 ? tags->max_tags : id - 1);
@@ -645,16 +742,18 @@ uint16_t leme_tags_adjacent_id(const struct leme_tags *tags,
                                enum leme_tag_change_direction direction) {
   uint16_t wrap_id;
 
-  if (tags == NULL ||
-      (direction != LEME_TAG_CHANGE_FORWARD &&
-       direction != LEME_TAG_CHANGE_BACKWARD) ||
-      tags->focused_id == 0 || tags->focused_id > tags->max_tags) {
+  if (tags == NULL || (direction != LEME_TAG_CHANGE_FORWARD &&
+                       direction != LEME_TAG_CHANGE_BACKWARD)) {
+    return 0;
+  }
+  const uint16_t focus = leme_tags_ring_focus(tags);
+
+  if (focus == 0 || focus > tags->max_tags) {
     return 0;
   }
   wrap_id = leme_tags_backward_wrap_id(tags);
-  return direction > 0
-             ? (tags->focused_id == tags->max_tags ? 1 : tags->focused_id + 1)
-             : (tags->focused_id == 1 ? wrap_id : tags->focused_id - 1);
+  return direction > 0 ? (focus == tags->max_tags ? 1 : focus + 1)
+                       : (focus == 1 ? wrap_id : focus - 1);
 }
 
 bool leme_tags_focus_last(struct leme_tags *tags) {
@@ -664,6 +763,7 @@ bool leme_tags_focus_last(struct leme_tags *tags) {
   bool current_is_candidate;
   bool previous_is_candidate;
 
+  leme_tags_leave_special(tags);
   if (!tags->previous_valid || tags->previous_id == 0 ||
       tags->previous_id > tags->max_tags) {
     return false;
@@ -703,7 +803,7 @@ static bool leme_tags_prune_empty(struct leme_tags *tags,
   uint16_t id;
 
   if (tag == NULL || tag->id <= tags->initial_tags ||
-      !wl_list_empty(&tag->views)) {
+      leme_tag_id_special(tag->id) || !wl_list_empty(&tag->views)) {
     return false;
   }
   id = tag->id;
@@ -738,6 +838,8 @@ bool leme_tags_remove_empty(struct leme_tags *tags, uint16_t id) {
 static bool leme_tags_reorder(struct leme_tags *tags, uint16_t from,
                               uint16_t to, bool swap) {
   uint16_t ids[LEME_TAGS_RING_MAX];
+
+  leme_tags_leave_special(tags);
   const size_t count = leme_tags_navigable(tags, ids, LEME_ARRAY_LENGTH(ids));
   size_t source = count;
   size_t target = count;
@@ -802,7 +904,7 @@ bool leme_tags_assign_view_to(struct leme_tags *tags, struct leme_view *view,
   struct leme_tag *tag;
 
   if (tags == NULL || view == NULL || leme_ownership_tag(view) != NULL ||
-      id == 0 || id > tags->max_tags) {
+      !leme_tags_id_valid(tags, id)) {
     return false;
   }
   tag = materialize(tags, id);
@@ -836,7 +938,7 @@ bool leme_tags_adopt_view(struct leme_tags *destination, struct leme_view *view,
   if (id == 0) {
     id = destination->focused_id;
   }
-  if (id > destination->max_tags) {
+  if (!leme_tags_id_valid(destination, id)) {
     id = destination->max_tags;
   }
   source = leme_ownership_tag(view);
@@ -879,8 +981,8 @@ bool leme_tags_move_view(struct leme_tags *tags, struct leme_view *view,
   struct leme_tag *source;
   struct leme_tag *destination;
 
-  if (view == NULL || leme_ownership_tag(view) == NULL || id == 0 ||
-      id > tags->max_tags) {
+  if (view == NULL || leme_ownership_tag(view) == NULL ||
+      !leme_tags_id_valid(tags, id)) {
     return false;
   }
   destination = materialize(tags, id);
@@ -1078,6 +1180,31 @@ static void leme_tags_apply_box(struct leme_view *view, struct leme_box box,
       view, box, view->server != NULL && !view->server->arrange_instant);
 }
 
+struct leme_box leme_tags_tag_area(const struct leme_tag *tag,
+                                   struct leme_box usable_box) {
+  if (tag == NULL || !leme_tag_id_special(tag->id) || tag->owner == NULL ||
+      tag->owner->server == NULL || tag->owner->server->config == NULL) {
+    return usable_box;
+  }
+  struct leme_tag_settings settings = {0};
+
+  leme_config_tag_settings(tag->owner->server->config, tag->id, &settings);
+  const int shorter = usable_box.width < usable_box.height ? usable_box.width
+                                                           : usable_box.height;
+  const int margin =
+      settings.inset < shorter / 4 ? settings.inset : shorter / 4;
+
+  if (margin <= 0) {
+    return usable_box;
+  }
+  return (struct leme_box){
+      .x = usable_box.x + margin,
+      .y = usable_box.y + margin,
+      .width = usable_box.width - 2 * margin,
+      .height = usable_box.height - 2 * margin,
+  };
+}
+
 static struct leme_box leme_tags_area_for_count(const struct leme_tag *tag,
                                                 struct leme_box usable_box,
                                                 size_t count) {
@@ -1086,8 +1213,8 @@ static struct leme_box leme_tags_area_for_count(const struct leme_tag *tag,
     return usable_box;
   }
   const struct leme_config *config = tag->owner->server->config;
-  return leme_layout_tiled_area(usable_box, &config->gap_outer,
-                                config->smart_gaps, count);
+  return leme_layout_tiled_area(leme_tags_tag_area(tag, usable_box),
+                                &config->gap_outer, config->smart_gaps, count);
 }
 
 struct leme_box leme_tags_tiled_area(const struct leme_tag *tag,
@@ -1097,20 +1224,12 @@ struct leme_box leme_tags_tiled_area(const struct leme_tag *tag,
       tag == NULL ? 0 : leme_tags_tiled_views(tag, NULL, 0, false));
 }
 
-void leme_tags_arrange_current(struct leme_tags *tags,
-                               struct leme_box usable_box, int gap) {
-  struct leme_tag *tag;
+static void leme_tags_arrange_tag(struct leme_tag *tag,
+                                  struct leme_box usable_box, int gap) {
   struct leme_view **views;
   size_t count;
 
-  if (tags->focused_is_candidate) {
-    return;
-  }
-  tag = tags->table[tags->focused_id];
-  if (tag == NULL) {
-    return;
-  }
-  if (tag->layout.kind == LEME_LAYOUT_DESKTOP) {
+  if (tag == NULL || tag->layout.kind == LEME_LAYOUT_DESKTOP) {
     return;
   }
   count = leme_tags_tiled_views(tag, NULL, 0, false);
@@ -1131,6 +1250,24 @@ void leme_tags_arrange_current(struct leme_tags *tags,
   leme_layout_arrange_subject(&tag->layout, views, count, usable_box, gap,
                               leme_tags_apply_box, NULL);
   free((void *)views);
+}
+
+void leme_tags_arrange_id(struct leme_tags *tags, uint16_t id,
+                          struct leme_box usable_box, int gap) {
+  if (leme_tags_id_valid(tags, id)) {
+    leme_tags_arrange_tag(tags->table[id], usable_box, gap);
+  }
+}
+
+void leme_tags_arrange_current(struct leme_tags *tags,
+                               struct leme_box usable_box, int gap) {
+  const uint16_t special = leme_tags_drawn_special(tags);
+
+  leme_tags_arrange_tag(tags->table[leme_tags_ring_focus(tags)], usable_box,
+                        gap);
+  if (special != 0) {
+    leme_tags_arrange_tag(tags->table[special], usable_box, gap);
+  }
 }
 
 struct leme_tag_detach {
@@ -1245,8 +1382,7 @@ void leme_tags_commit_detach(struct leme_view *view,
   wl_list_remove(&view->tag_link);
   wl_list_init(&view->tag_link);
   leme_ownership_release_tag(view, tag);
-  if (tags != NULL && tags->output != NULL && !tags->focused_is_candidate &&
-      tags->table[tags->focused_id] == tag) {
+  if (tags != NULL && tags->output != NULL && leme_tag_drawn(tag)) {
     leme_layout_arrange_subject(&tag->layout, plan->remaining,
                                 plan->remaining_count, plan->area, plan->gap,
                                 leme_tags_apply_box, NULL);
@@ -1387,10 +1523,8 @@ void leme_tags_remove_view(struct leme_view *view) {
 static void leme_tags_refresh_visibility_with_focus(struct leme_tags *tags,
                                                     bool update_focus) {
   struct leme_tag *current;
-  struct leme_view *fullscreen = NULL;
+  struct leme_view *fullscreen;
   struct leme_view *focus = NULL;
-  uint16_t id;
-  struct wl_list *link;
   struct leme_view *view;
 
   if (tags == NULL) {
@@ -1399,46 +1533,36 @@ static void leme_tags_refresh_visibility_with_focus(struct leme_tags *tags,
   leme_view_refresh_reconcile(tags->server);
   leme_view_refresh_desktop(tags->server);
   current = tags->focused_is_candidate ? NULL : tags->table[tags->focused_id];
-
-  if (current != NULL) {
-    for (link = current->views.next; link != &current->views;
-         link = link->next) {
-      view = wl_container_of(link, view, tag_link);
-      if (view->mapped && view->fullscreen) {
-        fullscreen = view;
-        break;
-      }
-    }
-    if (leme_ownership_focus_eligible(current->focused_view) &&
-        (fullscreen == NULL || current->focused_view == fullscreen ||
-         leme_view_is_transient_of(current->focused_view, fullscreen))) {
-      focus = current->focused_view;
-    }
+  fullscreen = leme_tag_fullscreen_view(current);
+  if (current != NULL && leme_ownership_focus_eligible(current->focused_view) &&
+      (fullscreen == NULL || current->focused_view == fullscreen ||
+       leme_view_is_transient_of(current->focused_view, fullscreen))) {
+    focus = current->focused_view;
   }
-  for (id = 1; id <= tags->max_tags; id++) {
-    if (tags->table[id] == NULL) {
+  for (uint16_t id = 1; id != 0; id = leme_tags_next_id(tags, id)) {
+    struct leme_tag *tag = tags->table[id];
+
+    if (tag == NULL) {
       continue;
     }
-    if (tags->table[id]->containers.next != NULL) {
+    const bool drawn = leme_tag_drawn(tag);
+    const struct leme_view *mask = drawn ? leme_tag_fullscreen_view(tag) : NULL;
+
+    if (tag->containers.next != NULL) {
       struct leme_container *container = NULL;
-      wl_list_for_each(container, &tags->table[id]->containers, link) {
-        leme_render_container_set_visible(
-            container, current == container->tag && fullscreen == NULL &&
-                           !container->minimized);
+      wl_list_for_each(container, &tag->containers, link) {
+        leme_render_container_set_visible(container, drawn && mask == NULL &&
+                                                         !container->minimized);
       }
     }
-    for (link = tags->table[id]->views.next; link != &tags->table[id]->views;
-         link = link->next) {
-      bool visible;
+    wl_list_for_each(view, &tag->views, tag_link) {
+      const bool visible = leme_ownership_scene_visible(view) && drawn &&
+                           (mask == NULL || mask == view ||
+                            leme_view_is_transient_of(view, mask));
 
-      view = wl_container_of(link, view, tag_link);
-      visible = leme_ownership_scene_visible(view) &&
-                current == tags->table[id] &&
-                (fullscreen == NULL || fullscreen == view ||
-                 leme_view_is_transient_of(view, fullscreen));
       leme_render_view_update_layer(view);
       leme_render_set_view_visible(view, visible);
-      if (visible && focus == NULL) {
+      if (visible && focus == NULL && tag == current) {
         focus = view;
       }
     }
@@ -1494,7 +1618,7 @@ static size_t leme_tags_collect_members(const struct leme_tags *tags,
   for (id = 1; id <= tags->max_tags; id++) {
     const bool member =
         tags->table[id] != NULL ||
-        (tags->focused_is_candidate && tags->focused_id == id) ||
+        (leme_tags_ring_candidate(tags) && leme_tags_ring_focus(tags) == id) ||
         id == candidate;
 
     if (!member) {
@@ -1536,14 +1660,15 @@ size_t leme_tags_ring(const struct leme_tags *tags,
   size_t count;
   uint16_t wrap_id;
 
-  if (tags == NULL || tags->table == NULL || tags->focused_id == 0 ||
-      tags->focused_id > tags->max_tags) {
+  if (tags == NULL || tags->table == NULL || leme_tags_ring_focus(tags) == 0 ||
+      leme_tags_ring_focus(tags) > tags->max_tags) {
     return 0;
   }
   wrap_id = leme_tags_backward_wrap_id(tags);
-  if (!tags->focused_is_candidate && (direction == LEME_TAG_CHANGE_FORWARD ||
-                                      direction == LEME_TAG_CHANGE_BACKWARD)) {
-    uint16_t walk = tags->focused_id;
+  if (!leme_tags_ring_candidate(tags) &&
+      (direction == LEME_TAG_CHANGE_FORWARD ||
+       direction == LEME_TAG_CHANGE_BACKWARD)) {
+    uint16_t walk = leme_tags_ring_focus(tags);
     size_t step;
 
     for (step = 0; step < tags->max_tags; step++) {
@@ -1565,7 +1690,8 @@ size_t leme_tags_occupied_ring(const struct leme_tags *tags, uint16_t *ids,
   uint16_t id;
 
   for (id = 1; id <= tags->max_tags && count < capacity; id++) {
-    if (id == tags->focused_id || leme_tags_occupied(tags->table[id])) {
+    if (id == leme_tags_ring_focus(tags) ||
+        leme_tags_occupied(tags->table[id])) {
       ids[count++] = id;
     }
   }
@@ -1603,7 +1729,7 @@ double leme_tags_position(const struct leme_tags *tags) {
   if (tags->position_active) {
     return tags->position;
   }
-  if (leme_tags_ring_index(tags, tags->focused_id, &index)) {
+  if (leme_tags_ring_index(tags, leme_tags_ring_focus(tags), &index)) {
     return (double)index;
   }
   return 0.0;

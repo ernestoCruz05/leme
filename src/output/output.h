@@ -2,6 +2,7 @@
 #define LEME_OUTPUT_H
 
 #include "core/leme.h"
+#include "output/rotation.h"
 #include "public/identity.h"
 #include "workspace/layout.h"
 #include "workspace/tag.h"
@@ -29,6 +30,7 @@ struct leme_output {
   struct leme_desk_output *desk;
   struct leme_desk_strip_output *desk_strip;
   struct leme_tags tags;
+  struct leme_special *special;
   struct leme_workspace_transition *workspace_transition;
   struct leme_box full_box;
   struct leme_box usable_box;
@@ -43,11 +45,15 @@ struct leme_output {
   bool disabled;
   bool gamma_changed;
   bool tearing_fallback;
+  bool commit_failed;
   bool adaptive_sync_fullscreen;
+  struct leme_rotation_output rotation;
 };
 
 bool leme_output_init(struct leme_server *server);
 void leme_output_finish(struct leme_server *server);
+const struct leme_output_config *
+leme_output_config_for(const struct leme_config *config, const char *name);
 bool leme_output_test_config(struct leme_server *server,
                              const struct leme_config *config);
 bool leme_output_apply_config(struct leme_server *server,

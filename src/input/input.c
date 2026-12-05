@@ -19,6 +19,9 @@ void leme_input_update_capabilities(struct leme_server *server) {
   if (!wl_list_empty(&server->pointers)) {
     capabilities |= WL_SEAT_CAPABILITY_POINTER;
   }
+  if (leme_input_touch_present(server)) {
+    capabilities |= WL_SEAT_CAPABILITY_TOUCH;
+  }
   wlr_seat_set_capabilities(server->seat, capabilities);
 }
 
@@ -32,6 +35,8 @@ static void leme_input_handle_new(struct wl_listener *listener, void *data) {
     leme_input_pointer_add(server, device);
   } else if (device->type == WLR_INPUT_DEVICE_SWITCH) {
     leme_input_switch_add(server, device);
+  } else if (device->type == WLR_INPUT_DEVICE_TOUCH) {
+    leme_input_touch_add(server, device);
   }
   leme_input_update_capabilities(server);
 }
@@ -102,6 +107,7 @@ void leme_input_init(struct leme_server *server) {
   }
   wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
   leme_input_pointer_events_init(server);
+  leme_input_touch_events_init(server);
 
   server->new_input.notify = leme_input_handle_new;
   wl_signal_add(&server->backend->events.new_input, &server->new_input);
@@ -130,6 +136,7 @@ void leme_input_finish(struct leme_server *server) {
     return;
   }
   leme_input_keyboards_finish(server);
+  leme_input_touches_finish(server);
   leme_input_pointers_finish(server);
   leme_input_switches_finish(server);
   wlr_cursor_destroy(server->cursor);

@@ -17,7 +17,6 @@ struct leme_tag_materialize;
 
 struct leme_tags_resize {
   struct leme_tags *tags;
-  struct leme_tag **table;
   uint16_t max_tags;
 };
 
@@ -25,7 +24,6 @@ enum leme_tags_prepare_checkpoint {
   LEME_TAGS_PREPARE_DETACH_PLAN_ALLOCATION,
   LEME_TAGS_PREPARE_DETACH_REMAINING_ALLOCATION,
   LEME_TAGS_PREPARE_MATERIALIZE_TAG_ALLOCATION,
-  LEME_TAGS_PREPARE_RESIZE_ALLOCATION,
 };
 
 enum leme_tag_change_direction {
@@ -35,6 +33,14 @@ enum leme_tag_change_direction {
 };
 
 #define LEME_TAGS_MAX 64
+#define LEME_TAG_SPECIAL (LEME_TAGS_MAX + 1)
+#define LEME_SPECIAL_NAMED_MAX 7
+#define LEME_TAG_SPECIAL_LAST (LEME_TAG_SPECIAL + LEME_SPECIAL_NAMED_MAX)
+#define LEME_SPECIAL_NAME_MAX 32
+
+static inline bool leme_tag_id_special(uint16_t id) {
+  return id >= LEME_TAG_SPECIAL && id <= LEME_TAG_SPECIAL_LAST;
+}
 
 struct leme_tag_memory {
   enum leme_layout_kind kind;
@@ -69,12 +75,24 @@ struct leme_tags {
   enum leme_tag_change_direction last_change_direction;
   bool last_change_direction_valid;
   struct leme_tag **table;
-  struct leme_tag_memory memory[LEME_TAGS_MAX + 1];
+  struct leme_tag_memory memory[LEME_TAG_SPECIAL_LAST + 1];
+  uint16_t under_id;
+  uint16_t special_drawn;
 };
 
 bool leme_tags_init(struct leme_tags *tags, uint16_t initial_tags,
                     uint16_t max_tags);
 void leme_tags_finish(struct leme_tags *tags);
+uint16_t leme_tags_next_id(const struct leme_tags *tags, uint16_t id);
+bool leme_tags_id_valid(const struct leme_tags *tags, uint16_t id);
+uint16_t leme_tags_ring_focus(const struct leme_tags *tags);
+void leme_tags_set_special(struct leme_tags *tags, uint16_t id);
+uint16_t leme_tags_drawn_special(const struct leme_tags *tags);
+bool leme_tags_exchange_special(struct leme_tags *first,
+                                struct leme_tags *second, uint16_t id);
+bool leme_tag_drawn(const struct leme_tag *tag);
+struct leme_box leme_tags_tag_area(const struct leme_tag *tag,
+                                   struct leme_box usable_box);
 bool leme_tags_can_set_max(const struct leme_tags *tags, uint16_t max_tags);
 bool leme_tags_prepare_set_max(struct leme_tags *tags, uint16_t max_tags,
                                struct leme_tags_resize *resize);
@@ -121,6 +139,8 @@ struct leme_box leme_tags_tiled_area(const struct leme_tag *tag,
                                      struct leme_box usable_box);
 void leme_tags_arrange_current(struct leme_tags *tags,
                                struct leme_box usable_box, int gap);
+void leme_tags_arrange_id(struct leme_tags *tags, uint16_t id,
+                          struct leme_box usable_box, int gap);
 bool leme_tags_prepare_detach(struct leme_view *view,
                               struct leme_tag_detach **detach);
 void leme_tags_commit_detach(struct leme_view *view,

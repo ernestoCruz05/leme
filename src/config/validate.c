@@ -12,6 +12,7 @@
 #include "output/output.h"
 #include "protocols/desktop.h"
 #include "render/render.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "workspace/tag.h"
 
@@ -120,7 +121,7 @@ static bool leme_config_validate_tag_rules(const struct leme_config *config,
     for (id_index = 0; id_index < rule->id_count; id_index++) {
       uint16_t id = rule->ids[id_index];
 
-      if (id == 0 || id > config->max_tags) {
+      if (!leme_tag_id_special(id) && (id == 0 || id > config->max_tags)) {
         leme_config_set_error(error,
                               "config: tag selector id %u is outside 1..%u", id,
                               config->max_tags);
@@ -130,6 +131,19 @@ static bool leme_config_validate_tag_rules(const struct leme_config *config,
         const struct leme_tag_rule *previous = &config->tag_rules[other_rule];
 
         for (other_id = 0; other_id < previous->id_count; other_id++) {
+          if (previous->ids[other_id] == id && id == LEME_TAG_SPECIAL) {
+            leme_config_set_error(error, "%s",
+                                  "config: tag special is covered by more "
+                                  "than one tag block");
+            return false;
+          }
+          if (previous->ids[other_id] == id && leme_tag_id_special(id)) {
+            leme_config_set_error(error,
+                                  "config: tag special:%s is covered by more "
+                                  "than one tag block",
+                                  leme_config_special_name(config, id));
+            return false;
+          }
           if (previous->ids[other_id] == id) {
             leme_config_set_error(error,
                                   "config: tag %u is covered by more than one "
@@ -166,6 +180,17 @@ bool leme_config_validate_command(const struct leme_config *config,
   }
   switch (command->type) {
   case LEME_COMMAND_MOVE_VIEW_TO_TAG:
+    return command->has_direction || command->tag_id <= config->max_tags ||
+           (command->tag_id == LEME_TAG_SPECIAL &&
+            leme_config_special_id(config,
+                                   leme_command_special_name(command)) != 0);
+  case LEME_COMMAND_TOGGLE_SPECIAL:
+    return leme_config_special_id(config, command->text) != 0;
+  case LEME_COMMAND_TOGGLE_OVERVIEW: {
+    enum leme_overview_layout layout;
+
+    return leme_config_overview_layout(config, command->text, &layout);
+  }
   case LEME_COMMAND_MOVE_TAG:
     return command->has_direction || command->tag_id <= config->max_tags;
   case LEME_COMMAND_FOCUS_TAG:
@@ -232,7 +257,13 @@ bool leme_config_validate(const struct leme_config *config, char **error) {
   }
   if (!leme_option_block_valid(&leme_workspace_switch_block,
                                &config->gestures.workspace_switch, 0) ||
-      !leme_option_block_valid(&leme_edges_block, &config->gestures.edges, 0)) {
+      !leme_option_block_valid(&leme_edges_block, &config->gestures.edges, 0) ||
+      !leme_option_block_valid(&leme_gesture_binds_block,
+                               &config->gestures.binds, 0) ||
+      !leme_option_block_valid(&leme_gesture_overview_block,
+                               &config->gestures.overview, 0) ||
+      !leme_option_block_valid(&leme_gesture_special_block,
+                               &config->gestures.special, 0)) {
     leme_config_set_error(error, "config: gestures settings are out of range");
     return false;
   }
@@ -247,6 +278,17 @@ bool leme_config_validate(const struct leme_config *config, char **error) {
   }
   if (!leme_config_validate_tag_rules(config, error)) {
     return false;
+  }
+  for (size_t index = 0; index < config->window_rule_count; index++) {
+    const char *name = config->window_rules[index].special;
+
+    if (name != NULL && leme_config_special_id(config, name) == 0) {
+      leme_config_set_error(error,
+                            "config: a window rule uses special:%s, which no "
+                            "tag block declares",
+                            name);
+      return false;
+    }
   }
   if (!leme_config_validate_scratchpads(config, error)) {
     return false;
@@ -367,6 +409,7 @@ bool leme_config_apply(struct leme_server *server, struct leme_config *next,
   if (!leme_config_validate(next, error)) {
     return false;
   }
+  leme_config_keep_special_ids(next, server->config);
   if (server->outputs.next != NULL) {
     wl_list_for_each(output, &server->outputs, link) { output_count++; }
     if (output_count > 0) {
@@ -423,6 +466,7 @@ bool leme_config_apply(struct leme_server *server, struct leme_config *next,
   for (index = 0; index < output_count; index++) {
     leme_tags_commit_set_max(&resizes[index]);
   }
+  leme_special_reconcile_config(server, old, next);
   if (server->outputs.next != NULL) {
     wl_list_for_each(output, &server->outputs, link) {
       leme_tags_apply_settings(leme_output_tags(output), server->config, next);

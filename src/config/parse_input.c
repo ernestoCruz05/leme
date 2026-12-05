@@ -145,6 +145,170 @@ leme_config_parse_edges(const struct leme_option_parse *parse) {
              : LEME_OPTION_ACCEPTED;
 }
 
+_Static_assert(sizeof(enum leme_gesture_fire) == sizeof(unsigned),
+               "choice options are stored as unsigned");
+
+static const struct leme_option leme_gesture_binds_options[] = {
+    {.name = "fire",
+     .kind = LEME_OPTION_CHOICE,
+     .offset = offsetof(struct leme_gesture_bind_settings, fire),
+     LEME_OPTION_CHOICES(leme_choice_gesture_fire),
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "distance",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_gesture_bind_settings, distance),
+     .min = LEME_GESTURE_BIND_DISTANCE_MIN,
+     .max = HUGE_VAL,
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "scale",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_gesture_bind_settings, scale),
+     .min = LEME_GESTURE_BIND_SCALE_MIN,
+     .max = 1.0,
+     .flags = LEME_OPTION_MAX_OPEN,
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "scroll",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_gesture_bind_settings, scroll),
+     .min = 0.0,
+     .max = HUGE_VAL,
+     .flags = LEME_OPTION_MIN_OPEN,
+     .effect = LEME_OPTION_EFFECT_STORE},
+};
+
+const struct leme_option_block leme_gesture_binds_block = {
+    .name = "binds",
+    .options = leme_gesture_binds_options,
+    .count = LEME_OPTION_COUNT(leme_gesture_binds_options),
+    .flags = LEME_OPTION_BLOCK_FIRST_WINS,
+};
+
+static enum leme_option_result
+leme_config_parse_gesture_binds(const struct leme_option_parse *parse) {
+  struct leme_gesture_config *gestures = parse->target;
+
+  if (parse->entry->params_len != 0 &&
+      !leme_config_reject(parse->config, parse->entry, 0,
+                          "binds block takes no parameters")) {
+    return LEME_OPTION_FATAL;
+  }
+  return leme_option_parse_block(parse->config, parse->entry,
+                                 &leme_gesture_binds_block, &gestures->binds,
+                                 NULL, parse->data) == LEME_OPTION_FATAL
+             ? LEME_OPTION_FATAL
+             : LEME_OPTION_ACCEPTED;
+}
+
+static const struct leme_option leme_gesture_overview_options[] = {
+    {.name = "distance",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_overview_gesture_settings, distance),
+     .min = 0.0,
+     .max = HUGE_VAL,
+     .flags = LEME_OPTION_MIN_OPEN,
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "threshold",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_overview_gesture_settings, threshold),
+     .min = 0.0,
+     .max = 1.0,
+     .flags = LEME_OPTION_MIN_OPEN | LEME_OPTION_MAX_OPEN,
+     .effect = LEME_OPTION_EFFECT_STORE},
+};
+
+const struct leme_option_block leme_gesture_overview_block = {
+    .name = "overview",
+    .options = leme_gesture_overview_options,
+    .count = LEME_OPTION_COUNT(leme_gesture_overview_options),
+    .flags = LEME_OPTION_BLOCK_FIRST_WINS,
+};
+
+static enum leme_option_result
+leme_config_parse_gesture_overview(const struct leme_option_parse *parse) {
+  struct leme_gesture_config *gestures = parse->target;
+
+  if (parse->entry->params_len != 0 &&
+      !leme_config_reject(parse->config, parse->entry, 0,
+                          "overview block takes no parameters")) {
+    return LEME_OPTION_FATAL;
+  }
+  return leme_option_parse_block(
+             parse->config, parse->entry, &leme_gesture_overview_block,
+             &gestures->overview, NULL, parse->data) == LEME_OPTION_FATAL
+             ? LEME_OPTION_FATAL
+             : LEME_OPTION_ACCEPTED;
+}
+
+const struct leme_option_block leme_gesture_special_block = {
+    .name = "special",
+    .options = leme_gesture_overview_options,
+    .count = LEME_OPTION_COUNT(leme_gesture_overview_options),
+    .flags = LEME_OPTION_BLOCK_FIRST_WINS,
+};
+
+static enum leme_option_result
+leme_config_parse_gesture_special(const struct leme_option_parse *parse) {
+  struct leme_gesture_config *gestures = parse->target;
+
+  if (parse->entry->params_len != 0 &&
+      !leme_config_reject(parse->config, parse->entry, 0,
+                          "special block takes no parameters")) {
+    return LEME_OPTION_FATAL;
+  }
+  return leme_option_parse_block(
+             parse->config, parse->entry, &leme_gesture_special_block,
+             &gestures->special, NULL, parse->data) == LEME_OPTION_FATAL
+             ? LEME_OPTION_FATAL
+             : LEME_OPTION_ACCEPTED;
+}
+
+static const struct leme_option leme_gesture_touch_options[] = {
+    {.name = "edge",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_touch_gesture_settings, edge),
+     .min = 1.0,
+     .max = 20.0,
+     .unit = "mm",
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "start_distance",
+     .kind = LEME_OPTION_DECIMAL,
+     .offset = offsetof(struct leme_touch_gesture_settings, start_distance),
+     .min = 1.0,
+     .max = 10.0,
+     .unit = "mm",
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "finger_wait",
+     .kind = LEME_OPTION_U32,
+     .offset = offsetof(struct leme_touch_gesture_settings, finger_wait),
+     .min = 0,
+     .max = 300,
+     .unit = "ms",
+     .effect = LEME_OPTION_EFFECT_STORE},
+};
+
+const struct leme_option_block leme_gesture_touch_block = {
+    .name = "touch",
+    .options = leme_gesture_touch_options,
+    .count = LEME_OPTION_COUNT(leme_gesture_touch_options),
+    .flags = LEME_OPTION_BLOCK_FIRST_WINS,
+};
+
+static enum leme_option_result
+leme_config_parse_gesture_touch(const struct leme_option_parse *parse) {
+  struct leme_gesture_config *gestures = parse->target;
+
+  if (parse->entry->params_len != 0 &&
+      !leme_config_reject(parse->config, parse->entry, 0,
+                          "touch block takes no parameters")) {
+    return LEME_OPTION_FATAL;
+  }
+  return leme_option_parse_block(parse->config, parse->entry,
+                                 &leme_gesture_touch_block, &gestures->touch,
+                                 NULL, parse->data) == LEME_OPTION_FATAL
+             ? LEME_OPTION_FATAL
+             : LEME_OPTION_ACCEPTED;
+}
+
 static const struct leme_option leme_gestures_options[] = {
     {.name = "workspace_switch",
      .kind = LEME_OPTION_CUSTOM,
@@ -154,6 +318,22 @@ static const struct leme_option leme_gestures_options[] = {
      .kind = LEME_OPTION_CUSTOM,
      .flags = LEME_OPTION_MULTI,
      .parse = leme_config_parse_edges},
+    {.name = "binds",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_gesture_binds},
+    {.name = "overview",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_gesture_overview},
+    {.name = "special",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_gesture_special},
+    {.name = "touch",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_gesture_touch},
 };
 
 static const struct leme_option_block leme_gestures_block = {
@@ -378,6 +558,105 @@ bool leme_config_parse_pointer(struct leme_config *config,
       return false;
     }
   }
+  return true;
+}
+
+static enum leme_option_result
+leme_config_parse_touch_output(const struct leme_option_parse *parse) {
+  struct leme_touch_settings *settings = parse->target;
+  const char *name = parse->entry->params[0];
+  char *copy;
+
+  if (name[0] == '\0') {
+    return leme_option_reject(parse, 0, NULL,
+                              "`output` expects an output name");
+  }
+  copy = strdup(name);
+  if (copy == NULL) {
+    return LEME_OPTION_FATAL;
+  }
+  free(settings->output);
+  settings->output = copy;
+  return LEME_OPTION_ACCEPTED;
+}
+
+static const struct leme_option leme_touch_options[] = {
+    {.name = "enabled",
+     .kind = LEME_OPTION_BOOL,
+     .offset = offsetof(struct leme_touch_settings, enabled),
+     .field = LEME_TOUCH_ENABLED,
+     .effect = LEME_OPTION_EFFECT_TOUCH},
+    {.name = "output",
+     .kind = LEME_OPTION_CUSTOM,
+     .field = LEME_TOUCH_OUTPUT,
+     .parse = leme_config_parse_touch_output},
+};
+
+const struct leme_option_block leme_touch_block = {
+    .name = "touch",
+    .options = leme_touch_options,
+    .count = LEME_OPTION_COUNT(leme_touch_options),
+};
+
+bool leme_config_parse_touch(struct leme_config *config,
+                             const struct leme_scfg_directive *directive,
+                             const char *path, char **error,
+                             bool *have_global) {
+  struct leme_touch_settings local = {0};
+  struct leme_touch_settings *settings = &local;
+  struct leme_touch_rule *rules;
+  const char *name;
+  char *copy;
+
+  if (directive->params_len > 1) {
+    leme_config_set_error(error, "%s:%d: touch accepts at most one device name",
+                          path, directive->lineno);
+    return false;
+  }
+  if (directive->params_len == 0) {
+    if (*have_global) {
+      leme_config_set_error(error, "%s:%d: duplicate global touch block", path,
+                            directive->lineno);
+      return false;
+    }
+    *have_global = true;
+    return leme_config_parse_options(
+        config, directive, &leme_touch_block, &config->touch_defaults,
+        &config->touch_defaults.fields, NULL, path, error);
+  }
+  name = directive->params[0];
+  if (name[0] == '\0') {
+    leme_config_set_error(error, "%s:%d: touch device name cannot be empty",
+                          path, directive->lineno);
+    return false;
+  }
+  for (size_t index = 0; index < config->touch_rule_count; index++) {
+    if (strcmp(config->touch_rules[index].name, name) == 0) {
+      leme_config_set_error(error, "%s:%d: duplicate touch device %s", path,
+                            directive->lineno, name);
+      return false;
+    }
+  }
+  if (!leme_config_parse_options(config, directive, &leme_touch_block, settings,
+                                 &settings->fields, NULL, path, error)) {
+    free(local.output);
+    return false;
+  }
+  copy = strdup(name);
+  rules = copy == NULL
+              ? NULL
+              : realloc(config->touch_rules,
+                        (config->touch_rule_count + 1) * sizeof(*rules));
+  if (rules == NULL) {
+    free(copy);
+    free(local.output);
+    leme_config_set_error(error, "%s:%d: out of memory", path,
+                          directive->lineno);
+    return false;
+  }
+  config->touch_rules = rules;
+  config->touch_rules[config->touch_rule_count++] =
+      (struct leme_touch_rule){.name = copy, .settings = local};
   return true;
 }
 

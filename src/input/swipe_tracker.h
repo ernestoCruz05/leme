@@ -38,5 +38,9 @@ double leme_swipe_position(double raw_position, double center);
 double leme_swipe_position_derivative(double raw_position, double center);
 double leme_swipe_target(double projected_position, double center,
                          double threshold);
+int leme_swipe_steps(double *dx, double *dy, double distance, bool *vertical);
+int leme_scroll_steps(double *travel, double amount, double step);
+bool leme_swipe_commits(const struct leme_swipe_tracker *tracker,
+                        double progress, double threshold, uint32_t now_msec);
 
 #endif

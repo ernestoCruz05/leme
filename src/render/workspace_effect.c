@@ -454,6 +454,39 @@ static void leme_workspace_apply_leaves(struct leme_workspace_effect *effect,
   }
 }
 
+struct leme_workspace_effect *
+leme_workspace_effect_create_single(struct wlr_scene_tree *tree,
+                                    struct leme_box viewport) {
+  if (tree == NULL || viewport.width <= 0 || viewport.height <= 0) {
+    return NULL;
+  }
+  struct leme_workspace_effect *effect = calloc(1, sizeof(*effect));
+
+  if (effect == NULL) {
+    return NULL;
+  }
+  effect->outgoing = tree;
+  effect->viewport = viewport;
+  effect->style = LEME_WORKSPACE_ANIMATION_FULL_SLIDE;
+  wl_array_init(&effect->outgoing_leaves);
+  wl_array_init(&effect->incoming_leaves);
+  if (!leme_workspace_collect_tree(tree, &effect->outgoing_leaves,
+                                   &effect->drawable_count)) {
+    leme_workspace_effect_destroy(effect);
+    return NULL;
+  }
+  return effect;
+}
+
+void leme_workspace_effect_place(struct leme_workspace_effect *effect, int x,
+                                 int y) {
+  if (effect == NULL || effect->outgoing == NULL) {
+    return;
+  }
+  wlr_scene_node_set_position(&effect->outgoing->node, x, y);
+  leme_workspace_apply_leaves(effect, &effect->outgoing_leaves, 1.0);
+}
+
 void leme_workspace_effect_apply(struct leme_workspace_effect *effect,
                                  const struct leme_animation_frame *frame) {
   double outgoing_opacity = 1.0;

@@ -50,7 +50,9 @@ struct leme_view_rules leme_view_rules_match(const struct leme_config *config,
       continue;
     }
     if ((rule->fields & LEME_WINDOW_RULE_TAG) != 0) {
-      resolved.tag_id = rule->tag_id;
+      resolved.tag_id = rule->special == NULL
+                            ? rule->tag_id
+                            : leme_config_special_id(config, rule->special);
     }
     if ((rule->fields & LEME_WINDOW_RULE_FLOATING) != 0) {
       resolved.floating = rule->floating;

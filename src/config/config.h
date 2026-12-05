@@ -6,8 +6,10 @@
 #include "config/source_table.h"
 #include "core/leme.h"
 #include "input/input.h"
+#include "output/orientation.h"
 #include "output/placement.h"
 #include "render/animation.h"
+#include "workspace/tag.h"
 
 #include <stddef.h>
 #include <stdint.h>
@@ -37,12 +39,9 @@ struct leme_keyboard_layout {
   char *variant;
 };
 
-enum leme_output_transform {
-  LEME_OUTPUT_TRANSFORM_NORMAL,
-  LEME_OUTPUT_TRANSFORM_90,
-  LEME_OUTPUT_TRANSFORM_180,
-  LEME_OUTPUT_TRANSFORM_270,
-};
+#define LEME_ROTATE_DELAY_DEFAULT 500
+#define LEME_ROTATE_DELAY_MAX 5000
+#define LEME_ROTATE_ALLOW_ALL 0xfu
 
 enum leme_adaptive_sync {
   LEME_ADAPTIVE_SYNC_OFF,
@@ -67,6 +66,10 @@ struct leme_output_config {
   bool has_mode;
   bool has_refresh;
   bool has_position;
+  bool auto_rotate;
+  uint32_t rotate_delay;
+  enum leme_rotate_mount rotate_mount;
+  uint32_t rotate_allow;
 };
 
 enum leme_secondary_gpu {
@@ -104,6 +107,8 @@ enum leme_tag_field {
   LEME_TAG_FIELD_NMASTER = 1 << 3,
   LEME_TAG_FIELD_GAP = 1 << 4,
   LEME_TAG_FIELD_SPLIT_RATIO = 1 << 5,
+  LEME_TAG_FIELD_INSET = 1 << 6,
+  LEME_TAG_FIELD_DIM = 1 << 7,
 };
 
 struct leme_tag_settings {
@@ -114,6 +119,23 @@ struct leme_tag_settings {
   int gap;
   double split_ratio;
   bool has_gap;
+  int inset;
+  double dim;
+};
+
+enum leme_overview_layout {
+  LEME_OVERVIEW_LAYOUT_GRID,
+  LEME_OVERVIEW_LAYOUT_STRIP,
+};
+
+enum leme_overview_strip {
+  LEME_OVERVIEW_STRIP_BOTTOM,
+  LEME_OVERVIEW_STRIP_TOP,
+};
+
+struct leme_overview_settings {
+  enum leme_overview_layout layout;
+  enum leme_overview_strip strip;
 };
 
 struct leme_tag_rule {
@@ -137,6 +159,7 @@ struct leme_window_rule {
   char *title;
   uint32_t fields;
   uint16_t tag_id;
+  char *special;
   bool floating;
   bool fullscreen;
   char *output;
@@ -235,6 +258,22 @@ struct leme_pointer_rule {
   struct leme_pointer_settings settings;
 };
 
+enum leme_touch_field {
+  LEME_TOUCH_ENABLED = 1 << 0,
+  LEME_TOUCH_OUTPUT = 1 << 1,
+};
+
+struct leme_touch_settings {
+  uint32_t fields;
+  bool enabled;
+  char *output;
+};
+
+struct leme_touch_rule {
+  char *name;
+  struct leme_touch_settings settings;
+};
+
 enum leme_activation_policy {
   LEME_ACTIVATION_FOLLOW,
   LEME_ACTIVATION_URGENT,
@@ -271,9 +310,39 @@ struct leme_edge_gesture_settings {
   double step;
 };
 
+enum leme_gesture_fire {
+  LEME_GESTURE_FIRE_THRESHOLD,
+  LEME_GESTURE_FIRE_RELEASE,
+};
+
+#define LEME_GESTURE_BIND_DISTANCE_MIN 16.0
+#define LEME_GESTURE_BIND_SCALE_MIN 0.1
+
+struct leme_gesture_bind_settings {
+  enum leme_gesture_fire fire;
+  double distance;
+  double scale;
+  double scroll;
+};
+
+struct leme_overview_gesture_settings {
+  double distance;
+  double threshold;
+};
+
+struct leme_touch_gesture_settings {
+  double edge;
+  double start_distance;
+  uint32_t finger_wait;
+};
+
 struct leme_gesture_config {
   struct leme_workspace_switch_gesture_settings workspace_switch;
   struct leme_edge_gesture_settings edges;
+  struct leme_gesture_bind_settings binds;
+  struct leme_overview_gesture_settings overview;
+  struct leme_overview_gesture_settings special;
+  struct leme_touch_gesture_settings touch;
 };
 
 enum leme_fullscreen_coverage {
@@ -386,6 +455,8 @@ struct leme_config {
   size_t layout_cycle_count;
   struct leme_tag_rule *tag_rules;
   size_t tag_rule_count;
+  char *special_names[LEME_SPECIAL_NAMED_MAX];
+  struct leme_overview_settings overview;
   struct leme_window_rule *window_rules;
   size_t window_rule_count;
   struct leme_keyboard_layout *keyboard_layouts;
@@ -404,6 +475,9 @@ struct leme_config {
   struct leme_pointer_rule *pointer_rules;
   size_t pointer_rule_count;
   bool focus_follows_mouse;
+  struct leme_touch_settings touch_defaults;
+  struct leme_touch_rule *touch_rules;
+  size_t touch_rule_count;
   struct leme_environment *environment;
   size_t environment_count;
   struct leme_startup *startup;
@@ -431,6 +505,15 @@ bool leme_config_apply(struct leme_server *server, struct leme_config *next,
 void leme_config_destroy(struct leme_config *config);
 void leme_config_tag_settings(const struct leme_config *config, uint16_t id,
                               struct leme_tag_settings *settings);
+uint16_t leme_config_special_id(const struct leme_config *config,
+                                const char *name);
+const char *leme_config_special_name(const struct leme_config *config,
+                                     uint16_t id);
+void leme_config_keep_special_ids(struct leme_config *next,
+                                  const struct leme_config *previous);
+bool leme_config_overview_layout(const struct leme_config *config,
+                                 const char *name,
+                                 enum leme_overview_layout *layout);
 const struct leme_scratchpad_config *
 leme_config_scratchpad(const struct leme_config *config, const char *name);
 bool leme_config_validate_command(const struct leme_config *config,

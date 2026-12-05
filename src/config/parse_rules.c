@@ -4,6 +4,7 @@
 #include "config/internal.h"
 #include "config/option.h"
 #include "config/scfg.h"
+#include "workspace/tag.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -67,7 +68,11 @@ leme_config_parse_tag_entry(const struct leme_option_parse *parse) {
   const struct leme_config_parse_context *context = parse->data;
   const uint32_t *seen = context->state;
 
-  if ((*seen & LEME_TAGS_SEEN_MAXIMUM) == 0) {
+  const bool special = parse->entry->params_len == 1 &&
+                       (strcmp(parse->entry->params[0], "special") == 0 ||
+                        strncmp(parse->entry->params[0], "special:", 8) == 0);
+
+  if (!special && (*seen & LEME_TAGS_SEEN_MAXIMUM) == 0) {
     return leme_option_reject(parse, -1, NULL, "tag requires maximum first");
   }
   return leme_config_parse_tag_rule(parse->config, parse->entry, context->path,
@@ -108,8 +113,39 @@ leme_config_parse_layout_cycle(const struct leme_option_parse *parse) {
 }
 
 _Static_assert(sizeof(enum leme_drop_mode) == sizeof(unsigned) &&
-                   sizeof(enum leme_layout_kind) == sizeof(unsigned),
+                   sizeof(enum leme_layout_kind) == sizeof(unsigned) &&
+                   sizeof(enum leme_overview_layout) == sizeof(unsigned) &&
+                   sizeof(enum leme_overview_strip) == sizeof(unsigned),
                "choice options are stored as unsigned");
+
+static const struct leme_option leme_tags_overview_options[] = {
+    {.name = "layout",
+     .kind = LEME_OPTION_CHOICE,
+     .offset = offsetof(struct leme_overview_settings, layout),
+     LEME_OPTION_CHOICES(leme_choice_overview_layout)},
+    {.name = "strip",
+     .kind = LEME_OPTION_CHOICE,
+     .offset = offsetof(struct leme_overview_settings, strip),
+     LEME_OPTION_CHOICES(leme_choice_overview_strip)},
+};
+
+static const struct leme_option_block leme_tags_overview_block = {
+    .name = "overview",
+    .options = leme_tags_overview_options,
+    .count = LEME_OPTION_COUNT(leme_tags_overview_options),
+};
+
+static enum leme_option_result
+leme_config_parse_tags_overview(const struct leme_option_parse *parse) {
+  if (parse->entry->params_len != 0) {
+    return leme_option_reject(parse, 0, NULL, "overview takes no arguments");
+  }
+  return leme_option_parse_block(
+             parse->config, parse->entry, &leme_tags_overview_block,
+             &parse->config->overview, NULL, parse->data) == LEME_OPTION_FATAL
+             ? LEME_OPTION_FATAL
+             : LEME_OPTION_ACCEPTED;
+}
 
 static const struct leme_option leme_tags_options[] = {
     {.name = "initial",
@@ -139,6 +175,10 @@ static const struct leme_option leme_tags_options[] = {
      .kind = LEME_OPTION_CUSTOM,
      .flags = LEME_OPTION_MULTI | LEME_OPTION_REPEAT,
      .parse = leme_config_parse_tag_entry},
+    {.name = "overview",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_tags_overview},
 };
 
 static const struct leme_option_block leme_tags_block = {
@@ -348,15 +388,41 @@ static void leme_config_free_window_identities(char **identities,
   free(identities);
 }
 
+static enum leme_option_result
+leme_config_parse_window_tag(const struct leme_option_parse *parse) {
+  const struct leme_scfg_directive *entry = parse->entry;
+  struct leme_window_rule *rule = parse->target;
+  uint16_t id = LEME_TAG_SPECIAL;
+
+  if (entry->params_len != 1 || entry->children.directives_len != 0) {
+    return leme_option_reject(parse, -1, NULL, "tag requires one value");
+  }
+  const char *value = entry->params[0];
+  const bool named = strncmp(value, "special:", 8) == 0;
+
+  if (named ? !leme_command_special_name_valid(value + 8)
+            : strcmp(value, "special") != 0 &&
+                  (!leme_config_parse_u16(value, &id) || id > LEME_TAGS_MAX)) {
+    return leme_option_reject(
+        parse, 0, NULL,
+        "`tag` expects a tag number, `special` or `special:NAME`");
+  }
+  free(rule->special);
+  rule->special = named ? strdup(value + 8) : NULL;
+  if (named && rule->special == NULL) {
+    return LEME_OPTION_FATAL;
+  }
+  rule->tag_id = id;
+  return LEME_OPTION_ACCEPTED;
+}
+
 static const struct leme_option leme_window_options[] = {
     {.name = "title",
      .kind = LEME_OPTION_STRING,
      .offset = offsetof(struct leme_window_rule, title)},
     {.name = "tag",
-     .kind = LEME_OPTION_U16,
-     .offset = offsetof(struct leme_window_rule, tag_id),
-     .min = 1,
-     .max = UINT16_MAX,
+     .kind = LEME_OPTION_CUSTOM,
+     .parse = leme_config_parse_window_tag,
      .field = LEME_WINDOW_RULE_TAG},
     {.name = "floating",
      .kind = LEME_OPTION_BOOL,
@@ -468,6 +534,16 @@ static bool leme_config_parse_tag_selector(const char *text, uint16_t maximum,
   if (text[0] == '\0') {
     return false;
   }
+  if (strcmp(text, "special") == 0) {
+    result = calloc(1, sizeof(*result));
+    if (result == NULL) {
+      return false;
+    }
+    result[0] = LEME_TAG_SPECIAL;
+    *ids = result;
+    *count = 1;
+    return true;
+  }
   while (*cursor != '\0') {
     unsigned long low;
     unsigned long high;
@@ -525,6 +601,24 @@ static bool leme_config_parse_tag_selector(const char *text, uint16_t maximum,
   return true;
 }
 
+static uint16_t leme_config_declare_special(struct leme_config *config,
+                                            const char *name) {
+  const uint16_t known = leme_config_special_id(config, name);
+
+  if (known != 0) {
+    return known;
+  }
+  for (uint16_t index = 0; index < LEME_SPECIAL_NAMED_MAX; index++) {
+    if (config->special_names[index] == NULL) {
+      config->special_names[index] = strdup(name);
+      return config->special_names[index] == NULL
+                 ? 0
+                 : (uint16_t)(LEME_TAG_SPECIAL + 1 + index);
+    }
+  }
+  return LEME_TAG_SPECIAL;
+}
+
 static bool
 leme_config_parse_tag_rule(struct leme_config *config,
                            const struct leme_scfg_directive *directive,
@@ -539,9 +633,31 @@ leme_config_parse_tag_rule(struct leme_config *config,
     return leme_config_reject(config, directive, -1,
                               "tag requires one selector");
   }
-  if (!leme_config_parse_tag_selector(directive->params[0], config->max_tags,
-                                      &ids, &id_count) ||
-      id_count == 0) {
+  if (strncmp(directive->params[0], "special:", 8) == 0) {
+    const char *name = directive->params[0] + 8;
+
+    if (!leme_command_special_name_valid(name)) {
+      return leme_config_reject(config, directive, 0, "invalid tag selector %s",
+                                directive->params[0]);
+    }
+    const uint16_t id = leme_config_declare_special(config, name);
+
+    if (id == LEME_TAG_SPECIAL) {
+      return leme_config_reject(config, directive, 0,
+                                "too many special tags, the limit is %d",
+                                LEME_SPECIAL_NAMED_MAX);
+    }
+    ids = id == 0 ? NULL : calloc(1, sizeof(*ids));
+    if (ids == NULL) {
+      leme_config_set_error(error, "%s:%d: out of memory", path,
+                            directive->lineno);
+      return false;
+    }
+    ids[0] = id;
+    id_count = 1;
+  } else if (!leme_config_parse_tag_selector(
+                 directive->params[0], config->max_tags, &ids, &id_count) ||
+             id_count == 0) {
     return leme_config_reject(config, directive, 0, "invalid tag selector %s",
                               directive->params[0]);
   }
@@ -561,6 +677,7 @@ leme_config_parse_tag_rule(struct leme_config *config,
       .fields = 0,
   };
   config->tag_rule_count++;
+  const bool special = leme_tag_id_special(ids[0]);
 
   for (index = 0; index < directive->children.directives_len; index++) {
     const struct leme_scfg_directive *entry =
@@ -581,6 +698,13 @@ leme_config_parse_tag_rule(struct leme_config *config,
       if (!leme_config_parse_layout_kind(entry->params[0],
                                          &rule->settings.layout)) {
         goto invalid;
+      }
+      if (special && rule->settings.layout == LEME_LAYOUT_DESKTOP) {
+        if (!leme_config_reject(config, entry, 0,
+                                "special tags cannot use the desktop layout")) {
+          return false;
+        }
+        continue;
       }
     } else if (strcmp(entry->name, "drop_mode") == 0) {
       field = LEME_TAG_FIELD_DROP_MODE;
@@ -619,6 +743,34 @@ leme_config_parse_tag_rule(struct leme_config *config,
       }
       rule->settings.gap = (int)small;
       rule->settings.has_gap = true;
+    } else if (strcmp(entry->name, "inset") == 0 ||
+               strcmp(entry->name, "dim") == 0) {
+      if (!special) {
+        if (!leme_config_reject(config, entry, -1,
+                                "%s only works in tag special", entry->name)) {
+          return false;
+        }
+        continue;
+      }
+      if (entry->name[0] == 'i') {
+        field = LEME_TAG_FIELD_INSET;
+        if (!leme_config_parse_u16_allow_zero(entry->params[0], &small) ||
+            small > 500) {
+          goto invalid;
+        }
+        rule->settings.inset = (int)small;
+      } else {
+        char *end = NULL;
+
+        field = LEME_TAG_FIELD_DIM;
+        errno = 0;
+        number = strtod(entry->params[0], &end);
+        if (errno != 0 || entry->params[0][0] == '\0' || *end != '\0' ||
+            !isfinite(number) || number < 0.0 || number > 1.0) {
+          goto invalid;
+        }
+        rule->settings.dim = number;
+      }
     } else {
       if (!leme_config_reject(config, entry, -1, "unknown tag property %s",
                               entry->name)) {
@@ -742,12 +894,61 @@ leme_config_append_output(struct leme_config *config, const char *name) {
       .transform = LEME_OUTPUT_TRANSFORM_NORMAL,
       .relation = LEME_OUTPUT_RELATION_NONE,
       .configured = true,
+      .rotate_delay = LEME_ROTATE_DELAY_DEFAULT,
+      .rotate_allow = LEME_ROTATE_ALLOW_ALL,
   };
   if (entry->name == NULL) {
     return NULL;
   }
   config->output_count++;
   return entry;
+}
+
+static bool
+leme_config_parse_output_transform(const char *text,
+                                   enum leme_output_transform *transform) {
+  static const char *const names[] = {"normal", "90", "180", "270"};
+
+  for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+    if (strcmp(text, names[index]) == 0) {
+      *transform = (enum leme_output_transform)index;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool leme_config_parse_rotate_mount(const char *text,
+                                           enum leme_rotate_mount *mount) {
+  static const char *const names[] = {"normal",      "90",         "180",
+                                      "270",         "flipped",    "flipped-90",
+                                      "flipped-180", "flipped-270"};
+
+  for (size_t index = 0; index < sizeof(names) / sizeof(names[0]); index++) {
+    if (strcmp(text, names[index]) == 0) {
+      *mount = (enum leme_rotate_mount)index;
+      return true;
+    }
+  }
+  return false;
+}
+
+static bool
+leme_config_parse_rotate_allow(const struct leme_scfg_directive *entry,
+                               uint32_t *allow) {
+  uint32_t mask = 0;
+
+  for (size_t index = 0; index < entry->params_len; index++) {
+    enum leme_output_transform transform;
+
+    if (!leme_config_parse_output_transform(entry->params[index], &transform) ||
+        (mask & (1u << transform)) != 0) {
+      return false;
+    }
+    mask |= 1u << transform;
+  }
+  *allow = mask;
+  return mask != 0;
 }
 
 bool leme_config_parse_output(struct leme_config *config,
@@ -763,6 +964,10 @@ bool leme_config_parse_output(struct leme_config *config,
     OUTPUT_RELATION = 1 << 5,
     OUTPUT_ENABLED = 1 << 6,
     OUTPUT_ADAPTIVE_SYNC = 1 << 7,
+    OUTPUT_AUTO_ROTATE = 1 << 8,
+    OUTPUT_ROTATE_DELAY = 1 << 9,
+    OUTPUT_ROTATE_MOUNT = 1 << 10,
+    OUTPUT_ROTATE_ALLOW = 1 << 11,
   };
   struct leme_output_config *target;
   uint32_t seen = 0;
@@ -850,6 +1055,23 @@ bool leme_config_parse_output(struct leme_config *config,
       seen |= field;
       continue;
     }
+    if (strcmp(entry->name, "rotate_allow") == 0) {
+      field = OUTPUT_ROTATE_ALLOW;
+      if ((seen & field) != 0) {
+        leme_config_set_error(error, "%s:%d: duplicate output property %s",
+                              path, entry->lineno, entry->name);
+        return false;
+      }
+      if (!leme_config_parse_rotate_allow(entry, &target->rotate_allow)) {
+        leme_config_set_error(error,
+                              "%s:%d: output rotate_allow takes normal, 90, "
+                              "180 or 270, each once",
+                              path, entry->lineno);
+        return false;
+      }
+      seen |= field;
+      continue;
+    }
     if (entry->params_len != 1) {
       leme_config_set_error(error, "%s:%d: output property requires one value",
                             path, entry->lineno);
@@ -890,16 +1112,37 @@ bool leme_config_parse_output(struct leme_config *config,
       target->scale = (float)scale;
     } else if (strcmp(entry->name, "transform") == 0) {
       field = OUTPUT_TRANSFORM;
-      if (strcmp(entry->params[0], "normal") == 0) {
-        target->transform = LEME_OUTPUT_TRANSFORM_NORMAL;
-      } else if (strcmp(entry->params[0], "90") == 0) {
-        target->transform = LEME_OUTPUT_TRANSFORM_90;
-      } else if (strcmp(entry->params[0], "180") == 0) {
-        target->transform = LEME_OUTPUT_TRANSFORM_180;
-      } else if (strcmp(entry->params[0], "270") == 0) {
-        target->transform = LEME_OUTPUT_TRANSFORM_270;
-      } else {
+      if (!leme_config_parse_output_transform(entry->params[0],
+                                              &target->transform)) {
         leme_config_set_error(error, "%s:%d: invalid output transform", path,
+                              entry->lineno);
+        return false;
+      }
+    } else if (strcmp(entry->name, "auto_rotate") == 0) {
+      field = OUTPUT_AUTO_ROTATE;
+      if (!leme_config_parse_boolean(entry->params[0], &target->auto_rotate)) {
+        leme_config_set_error(error,
+                              "%s:%d: output auto_rotate must be true or false",
+                              path, entry->lineno);
+        return false;
+      }
+    } else if (strcmp(entry->name, "rotate_delay") == 0) {
+      int delay;
+
+      field = OUTPUT_ROTATE_DELAY;
+      if (!leme_config_parse_nonnegative(entry->params[0], &delay) ||
+          delay > LEME_ROTATE_DELAY_MAX) {
+        leme_config_set_error(
+            error, "%s:%d: output rotate_delay must be between 0 and %d", path,
+            entry->lineno, LEME_ROTATE_DELAY_MAX);
+        return false;
+      }
+      target->rotate_delay = (uint32_t)delay;
+    } else if (strcmp(entry->name, "rotate_mount") == 0) {
+      field = OUTPUT_ROTATE_MOUNT;
+      if (!leme_config_parse_rotate_mount(entry->params[0],
+                                          &target->rotate_mount)) {
+        leme_config_set_error(error, "%s:%d: invalid output rotate_mount", path,
                               entry->lineno);
         return false;
       }

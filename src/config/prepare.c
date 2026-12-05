@@ -18,6 +18,7 @@
 #include "public/server.h"
 #include "render/render.h"
 #include "shell/scratchpad.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "workspace/tag.h"
 
@@ -203,6 +204,8 @@ leme_config_reload_prepare(struct leme_server *server, struct leme_config *next,
     return set_preflight_error(error, LEME_CONTROL_INVALID_ARGUMENT, msg);
   }
 
+  leme_config_keep_special_ids(next, server->config);
+
   if (!leme_output_test_config(server, next)) {
     return set_preflight_error(error, LEME_CONTROL_INVALID_ARGUMENT,
                                "output configuration rejected");
@@ -330,6 +333,7 @@ void leme_config_reload_commit(struct leme_server *server,
     plan->resizes = NULL;
     plan->resize_count = 0;
   }
+  leme_special_reconcile_config(server, old, next);
 
   if (server->outputs.next != NULL) {
     struct leme_output *output;
@@ -375,9 +379,11 @@ void leme_config_reload_commit(struct leme_server *server,
   if (server->outputs.next != NULL) {
     leme_output_apply_enabled(server, old, next);
   }
+  leme_rotation_reload(server);
   if (plan->pointers_changed) {
     leme_input_apply_pointer_config(server, server->config);
   }
+  leme_input_apply_touch_config(server);
 
   leme_input_replace_modes(server, next->modes, next->mode_count);
   leme_render_apply_fullscreen_coverage(server);

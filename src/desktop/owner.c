@@ -100,6 +100,15 @@ void leme_desk_owner_cancel(struct leme_server *server) {
   leme_desk_buttons_cancel(server);
 }
 
+void leme_desk_owner_abandon(struct leme_server *server) {
+  const struct leme_desk_owner *owner = server->desk_owner.owner;
+  if (owner != NULL && owner->abandon != NULL) {
+    owner->abandon(server);
+  } else {
+    leme_desk_owner_cancel(server);
+  }
+}
+
 bool leme_desk_owner_handle_motion(struct leme_server *server) {
   const struct leme_desk_owner *owner = server->desk_owner.owner;
   if (owner == NULL) {

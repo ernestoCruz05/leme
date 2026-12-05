@@ -9,7 +9,6 @@
 #include <limits.h>
 #include <linux/input.h>
 #include <stdlib.h>
-#include <sys/ioctl.h>
 #include <wayland-server-core.h>
 #include <wlr/backend/libinput.h>
 #include <wlr/backend/session.h>
@@ -135,7 +134,8 @@ static void leme_input_switches_replay(void *data) {
     const struct wlr_device *device =
         leme_input_session_device(server, udev_device_get_devnum(udev));
     udev_device_unref(udev);
-    if (device == NULL || ioctl(device->fd, EVIOCGSW(sizeof(bits)), bits) < 0) {
+    if (device == NULL ||
+        !leme_input_ioctl(device->fd, EVIOCGSW(sizeof(bits)), bits)) {
       continue;
     }
     if (libinput_device_switch_has_switch(handle, LIBINPUT_SWITCH_LID) > 0) {

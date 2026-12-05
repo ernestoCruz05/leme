@@ -11,4 +11,5 @@
 - [Screen sharing](screen-sharing.md): capture, portals, PipeWire, remote
   desktop.
 - [XWayland](xwayland.md): X11 apps.
+- [Input methods](input-methods.md): fcitx5 or ibus, and what apps need.
 - [Gentoo and OpenRC](gentoo-openrc.md): one tested login setup.

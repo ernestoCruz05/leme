@@ -31,7 +31,7 @@ window "*" {
 | Key | Values | Effect |
 | --- | --- | --- |
 | `title` | a pattern | the title must match too |
-| `tag` | `1` to `tags.maximum` | open on this tag |
+| `tag` | `1` to `tags.maximum`, `special` or `special:NAME` | open on this tag |
 | `floating` | `true`, `false` | open floating or tiled |
 | `fullscreen` | `true`, `false` | open fullscreen |
 | `output` | a connector name such as `DP-1` | open on this output |

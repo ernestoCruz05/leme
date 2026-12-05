@@ -36,7 +36,7 @@ static bool leme_capture_minimized_shown(const struct leme_view *view) {
       output == NULL ? NULL : leme_output_tags(output);
 
   return leme_view_is_minimized(view) && tag != NULL && tags != NULL &&
-         tags->focused_id == tag->id;
+         leme_tag_drawn(tag);
 }
 
 static bool leme_capture_view_visible(const struct leme_view *view) {

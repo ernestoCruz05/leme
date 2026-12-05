@@ -143,12 +143,15 @@ static void leme_desk_output_clear_scene(struct leme_desk_output *state) {
 
 bool leme_desk_output_active(const struct leme_output *output) {
   if (output == NULL || output->wlr_output == NULL ||
-      !output->wlr_output->enabled || output->tags.table == NULL ||
-      output->tags.focused_id == 0 ||
-      output->tags.focused_id > output->tags.max_tags) {
+      !output->wlr_output->enabled || output->tags.table == NULL) {
     return false;
   }
-  const struct leme_tag *tag = output->tags.table[output->tags.focused_id];
+  const uint16_t focus = leme_tags_ring_focus(&output->tags);
+
+  if (focus == 0 || focus > output->tags.max_tags) {
+    return false;
+  }
+  const struct leme_tag *tag = output->tags.table[focus];
   if (tag != NULL) {
     return tag->layout.kind == LEME_LAYOUT_DESKTOP;
   }
@@ -156,8 +159,7 @@ bool leme_desk_output_active(const struct leme_output *output) {
     return false;
   }
   struct leme_tag_settings settings = {0};
-  leme_config_tag_settings(output->server->config, output->tags.focused_id,
-                           &settings);
+  leme_config_tag_settings(output->server->config, focus, &settings);
   return settings.layout == LEME_LAYOUT_DESKTOP;
 }
 

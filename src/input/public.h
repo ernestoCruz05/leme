@@ -11,6 +11,7 @@ struct leme_public_input_info {
   const char *name;
   const char *seat;
   bool keyboard;
+  bool touch;
   bool libinput;
   bool has_ids;
   uint32_t vendor;
@@ -52,6 +53,9 @@ leme_input_public_keyboards(const struct leme_server *server,
 enum leme_public_status
 leme_input_public_pointers(const struct leme_server *server,
                            leme_public_input_visitor visit, void *context);
+enum leme_public_status
+leme_input_public_touches(const struct leme_server *server,
+                          leme_public_input_visitor visit, void *context);
 enum leme_public_status
 leme_inputs_public_capture(struct leme_public_builder *b,
                            const struct leme_server *server,

@@ -45,7 +45,8 @@ static bool leme_toplevel_shown(const struct leme_view *view,
   const struct leme_tag *tag = leme_ownership_tag(view);
   const struct leme_tags *tags = leme_output_tags(output);
 
-  return tag == NULL || (tags != NULL && tags->focused_id == tag->id);
+  return tag == NULL ||
+         (tags != NULL && tag->owner == tags && leme_tag_drawn(tag));
 }
 
 static bool leme_toplevel_replace(char **stored, const char *value) {

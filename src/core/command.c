@@ -12,6 +12,7 @@
 #include "overview/overview.h"
 #include "workspace/tag.h"
 #include "shell/scratchpad.h"
+#include "shell/special.h"
 #include "shell/sticky.h"
 #include "shell/view.h"
 #include "shell/container.h"
@@ -144,6 +145,19 @@ bool leme_command_execute(struct leme_server *server,
       leme_overview_go(server, command->tag_id)) {
     return true;
   }
+  if (command->type == LEME_COMMAND_TOGGLE_SPECIAL &&
+      server->overview != NULL) {
+    return false;
+  }
+  if (leme_special_shown(leme_output_focused(server)) &&
+      (command->type == LEME_COMMAND_MINIMIZE_VIEW ||
+       command->type == LEME_COMMAND_RESTORE_MINIMIZED ||
+       command->type == LEME_COMMAND_SHOW_DESKTOP ||
+       command->type == LEME_COMMAND_FOCUS_DESKTOP ||
+       command->type == LEME_COMMAND_DESKTOP_MENU ||
+       (spec->flags & LEME_COMMAND_FLAG_GRID_ONLY) != 0)) {
+    return false;
+  }
   if (command->type != LEME_COMMAND_TOGGLE_OVERVIEW &&
       (spec->flags &
        (LEME_COMMAND_FLAG_NEEDS_TAGS | LEME_COMMAND_FLAG_NEEDS_VIEW |
@@ -174,8 +188,22 @@ bool leme_command_execute(struct leme_server *server,
     }
     leme_command_refresh_tag(server);
     return true;
-  case LEME_COMMAND_TOGGLE_OVERVIEW:
-    leme_overview_toggle(server);
+  case LEME_COMMAND_TOGGLE_OVERVIEW: {
+    enum leme_overview_layout layout;
+
+    if (!leme_config_overview_layout(server->config, command->text, &layout)) {
+      return false;
+    }
+    leme_overview_toggle(server, layout);
+  }
+    return true;
+  case LEME_COMMAND_TOGGLE_SPECIAL:
+    if (!leme_special_toggle(
+            leme_output_focused(server),
+            leme_config_special_id(server->config, command->text))) {
+      return false;
+    }
+    leme_command_refresh_tag(server);
     return true;
   case LEME_COMMAND_OVERVIEW:
     leme_overview_act(server, command->overview);
@@ -259,7 +287,11 @@ bool leme_command_execute(struct leme_server *server,
         command->has_direction && command->direction == LEME_DIRECTION_LEFT
             ? LEME_TAG_CHANGE_BACKWARD
             : LEME_TAG_CHANGE_FORWARD;
-    uint16_t target = command->tag_id;
+    uint16_t target =
+        command->tag_id == LEME_TAG_SPECIAL
+            ? leme_config_special_id(server->config,
+                                     leme_command_special_name(command))
+            : command->tag_id;
 
     if (command->has_direction) {
       target = leme_tags_adjacent_id(tags, tag_direction);
@@ -275,13 +307,16 @@ bool leme_command_execute(struct leme_server *server,
     }
     leme_input_pointer_grab_cancel_tiled(server);
     if (leme_view_is_sticky(view)) {
-      if (!leme_sticky_move_to_tag(view, target, command->follow)) {
+      if (leme_tag_id_special(target) ||
+          !leme_sticky_move_to_tag(view, target, command->follow)) {
         wlr_log(WLR_ERROR, "leme: cannot move sticky group to tag %u", target);
         return false;
       }
       return true;
     }
-    if (!leme_tags_move_view(tags, view, target)) {
+    if (leme_tag_id_special(target)
+            ? !leme_special_send(view, target)
+            : !leme_tags_move_view(tags, view, target)) {
       wlr_log(WLR_ERROR, "leme: cannot move view to tag %u", target);
       return false;
     }
@@ -501,6 +536,12 @@ bool leme_command_execute(struct leme_server *server,
     return power ? leme_output_set_power(target, on)
                  : leme_output_set_enabled(target, on);
   }
+  case LEME_COMMAND_ROTATION_LOCK:
+    leme_rotation_set_locked(
+        server, command->output_switch == LEME_OUTPUT_SWITCH_TOGGLE
+                    ? !leme_rotation_locked(server)
+                    : command->output_switch == LEME_OUTPUT_SWITCH_ON);
+    return true;
   case LEME_COMMAND_GESTURE_MOVE:
   case LEME_COMMAND_GESTURE_RESIZE:
     wlr_log(WLR_ERROR, "%s",

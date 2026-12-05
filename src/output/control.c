@@ -271,6 +271,7 @@ static enum leme_control_code configure(struct leme_server *server,
     return leme_control_fail(error, LEME_CONTROL_ACTION_FAILED,
                              "backend configuration commit failed");
   leme_output_publish_configuration(server);
+  leme_rotation_manual(server);
   if (server->config_store != NULL) {
     const struct leme_control_target override = {.kind = LEME_PUBLIC_OUTPUT,
                                                  .id = target->public_id};

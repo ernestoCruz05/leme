@@ -313,14 +313,15 @@ void leme_render_output_frame(struct leme_output *output) {
   committed = wlr_output_commit_state(output->wlr_output, &state);
   if (!committed && state.tearing_page_flip) {
     output->tearing_fallback = true;
+  }
+  if (!committed && (state.tearing_page_flip || !output->commit_failed)) {
     wlr_output_schedule_frame(output->wlr_output);
   }
+  output->commit_failed = !committed;
   const bool adaptive_changed =
+      committed &&
       (state.committed & WLR_OUTPUT_STATE_ADAPTIVE_SYNC_ENABLED) != 0;
   wlr_output_state_finish(&state);
-  if (!committed) {
-    return;
-  }
   if (adaptive_changed) {
     leme_output_publish_configuration(output->server);
   }

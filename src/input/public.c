@@ -101,7 +101,7 @@ input_capabilities(struct leme_public_builder *b,
   const bool adaptive = !info->keyboard && info->adaptive;
   const bool flat = !info->keyboard && info->flat;
   struct leme_public_value *record = NULL, *profiles = NULL;
-  const bool pointer = !info->keyboard;
+  const bool pointer = !info->keyboard && !info->touch;
   if (leme_public_object(b, 16, &record) != LEME_PUBLIC_OK ||
       leme_public_array(b, (size_t)adaptive + (size_t)flat, &profiles) !=
           LEME_PUBLIC_OK)
@@ -185,7 +185,7 @@ input_settings(struct leme_public_builder *b, const struct leme_server *server,
       profile = info->accel_profile;
   }
   struct leme_public_value *record = NULL, *layout = NULL;
-  const bool pointer = !info->keyboard;
+  const bool pointer = !info->keyboard && !info->touch;
   if (leme_public_object(b, 16, &record) != LEME_PUBLIC_OK ||
       (info->keyboard
            ? leme_input_public_layout(b, server->config, info->keyboard_active,
@@ -284,8 +284,9 @@ static enum leme_public_status leme_input_public_record(
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("name"), info->name) !=
           LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("kind"),
-                           info->keyboard ? "keyboard" : "pointer") !=
-          LEME_PUBLIC_OK ||
+                           info->keyboard ? "keyboard"
+                           : info->touch  ? "touch"
+                                          : "pointer") != LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("seat"), info->seat) !=
           LEME_PUBLIC_OK ||
       (info->has_ids
@@ -356,6 +357,8 @@ leme_inputs_public_capture(struct leme_public_builder *b,
       leme_input_public_keyboards(server, count_input, &count);
   if (status == LEME_PUBLIC_OK)
     status = leme_input_public_pointers(server, count_input, &count);
+  if (status == LEME_PUBLIC_OK)
+    status = leme_input_public_touches(server, count_input, &count);
   if (status != LEME_PUBLIC_OK)
     return leme_public_fail(b, status);
   struct leme_public_value *array = NULL;
@@ -371,6 +374,8 @@ leme_inputs_public_capture(struct leme_public_builder *b,
     status = leme_input_public_keyboards(server, capture_input, &capture);
     if (status == LEME_PUBLIC_OK)
       status = leme_input_public_pointers(server, capture_input, &capture);
+    if (status == LEME_PUBLIC_OK)
+      status = leme_input_public_touches(server, capture_input, &capture);
     if (status != LEME_PUBLIC_OK)
       return leme_public_fail(b, status);
     if (capture.count != count)

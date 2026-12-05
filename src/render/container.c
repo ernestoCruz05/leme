@@ -372,8 +372,8 @@ void leme_render_container_fly(struct leme_container *container,
   enum {
     LEME_RENDER_CONTAINER_PART_FRAME = LEME_ARRAY_LENGTH(container->border),
     LEME_RENDER_CONTAINER_PART_SHELL,
-    LEME_RENDER_CONTAINER_PART_COUNT = LEME_RENDER_CONTAINER_PART_SHELL +
-        LEME_RENDER_VIEW_SHELL_MAX,
+    LEME_RENDER_CONTAINER_PART_COUNT =
+        LEME_RENDER_CONTAINER_PART_SHELL + LEME_RENDER_VIEW_SHELL_MAX,
   };
   struct leme_animation_part parts[LEME_RENDER_CONTAINER_PART_COUNT] = {0};
   for (size_t i = 0; i < LEME_ARRAY_LENGTH(container->border); i++) {

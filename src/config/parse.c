@@ -695,6 +695,7 @@ struct leme_config_load_state {
   bool have_style;
   bool have_output_policy;
   bool have_global_pointer;
+  bool have_global_touch;
 };
 
 enum leme_config_block_kind {
@@ -731,6 +732,13 @@ static bool leme_config_parse_pointer_block(
     struct leme_config_load_state *state, const char *path, char **error) {
   return leme_config_parse_pointer(config, directive, path, error,
                                    &state->have_global_pointer);
+}
+
+static bool leme_config_parse_touch_block(
+    struct leme_config *config, const struct leme_scfg_directive *directive,
+    struct leme_config_load_state *state, const char *path, char **error) {
+  return leme_config_parse_touch(config, directive, path, error,
+                                 &state->have_global_touch);
 }
 
 static bool leme_config_parse_desktop_menu_block(
@@ -775,6 +783,9 @@ static const struct leme_config_block leme_config_blocks[] = {
     {.name = "pointer",
      .kind = LEME_CONFIG_BLOCK_REPEAT,
      .parse_state = leme_config_parse_pointer_block},
+    {.name = "touch",
+     .kind = LEME_CONFIG_BLOCK_REPEAT,
+     .parse_state = leme_config_parse_touch_block},
     {.name = "window",
      .kind = LEME_CONFIG_BLOCK_REPEAT,
      .parse = leme_config_parse_window_rule},
@@ -886,9 +897,21 @@ struct leme_config *leme_config_load(const char *path, char **error) {
           .threshold = 0.5,
           .deceleration = 0.997,
           .velocity_window_ms = 150,
-  };
+      };
   config->gestures.edges =
       (struct leme_edge_gesture_settings){.size = 8.0, .step = 5.0};
+  config->gestures.binds = (struct leme_gesture_bind_settings){
+      .fire = LEME_GESTURE_FIRE_THRESHOLD,
+      .distance = 100.0,
+      .scale = 0.25,
+      .scroll = 40.0,
+  };
+  config->gestures.overview = (struct leme_overview_gesture_settings){
+      .distance = 300.0, .threshold = 0.5};
+  config->gestures.special = (struct leme_overview_gesture_settings){
+      .distance = 300.0, .threshold = 0.5};
+  config->gestures.touch = (struct leme_touch_gesture_settings){
+      .edge = 3.0, .start_distance = 2.0, .finger_wait = 60};
   config->publication.activation = LEME_ACTIVATION_FOLLOW;
   leme_config_set_style_defaults(config);
   leme_config_set_output_defaults(config);

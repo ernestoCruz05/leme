@@ -1,4 +1,5 @@
 #include "core/command.h"
+#include "workspace/tag.h"
 
 #include <errno.h>
 #include <limits.h>
@@ -158,6 +159,33 @@ static bool leme_command_parse_u16(const char *text, uint16_t *value) {
   return true;
 }
 
+bool leme_command_special_name_valid(const char *name) {
+  size_t length = 0;
+
+  if (name == NULL) {
+    return false;
+  }
+  for (; name[length] != '\0'; length++) {
+    const char letter = name[length];
+
+    if (length == LEME_SPECIAL_NAME_MAX ||
+        !((letter >= 'a' && letter <= 'z') ||
+          (letter >= 'A' && letter <= 'Z') ||
+          (letter >= '0' && letter <= '9') || letter == '_' || letter == '-')) {
+      return false;
+    }
+  }
+  return length > 0;
+}
+
+const char *leme_command_special_name(const struct leme_command *command) {
+  if (command->text == NULL) {
+    return NULL;
+  }
+  return command->type == LEME_COMMAND_MOVE_VIEW_TO_TAG ? command->text + 8
+                                                        : command->text;
+}
+
 static bool leme_command_parse_int(const char *text, long minimum, int *value) {
   char *end;
   long parsed;
@@ -246,7 +274,21 @@ leme_command_parse_arg(struct leme_command *command,
           word[0] == 'n' ? LEME_DIRECTION_RIGHT : LEME_DIRECTION_LEFT;
       return LEME_COMMAND_STATUS_OK;
     }
-    return leme_command_parse_u16(word, &command->tag_id)
+    if (strcmp(word, "special") == 0) {
+      command->tag_id = LEME_TAG_SPECIAL;
+      return LEME_COMMAND_STATUS_OK;
+    }
+    if (strncmp(word, "special:", 8) == 0) {
+      if (!leme_command_special_name_valid(word + 8)) {
+        return LEME_COMMAND_STATUS_INVALID;
+      }
+      command->tag_id = LEME_TAG_SPECIAL;
+      command->text = strdup(word);
+      return command->text != NULL ? LEME_COMMAND_STATUS_OK
+                                   : LEME_COMMAND_STATUS_MEMORY;
+    }
+    return leme_command_parse_u16(word, &command->tag_id) &&
+                   !leme_tag_id_special(command->tag_id)
                ? LEME_COMMAND_STATUS_OK
                : LEME_COMMAND_STATUS_INVALID;
   case LEME_COMMAND_ARG_OUTPUT:
@@ -383,6 +425,10 @@ bool leme_command_words(const struct leme_command *command,
         }
         word->text =
             command->direction == LEME_DIRECTION_RIGHT ? "next" : "previous";
+        break;
+      }
+      if (command->tag_id == LEME_TAG_SPECIAL) {
+        word->text = command->text != NULL ? command->text : "special";
         break;
       }
       if (command->tag_id == 0) {

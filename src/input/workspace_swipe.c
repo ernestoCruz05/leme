@@ -20,8 +20,8 @@
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/util/log.h>
 
-static bool leme_input_gesture_natural_scroll(struct leme_server *server,
-                                              struct wlr_input_device *device) {
+bool leme_input_gesture_natural_scroll(struct leme_server *server,
+                                       struct wlr_input_device *device) {
   if (device != NULL && wlr_input_device_is_libinput(device)) {
     struct libinput_device *libinput_device =
         wlr_libinput_get_device_handle(device);
@@ -77,9 +77,9 @@ static size_t leme_input_gesture_ring(const struct leme_tags *tags,
              : leme_tags_ring(tags, LEME_TAG_CHANGE_FORWARD, ring, capacity);
 }
 
-enum leme_workspace_swipe leme_input_workspace_swipe_begin(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_begin_event *event) {
+enum leme_workspace_swipe
+leme_input_workspace_swipe_begin(struct leme_server *server,
+                                 const struct leme_gesture_event *event) {
   struct leme_output *output;
   struct wlr_input_device *device;
   struct libinput_device *libinput_device = NULL;
@@ -113,8 +113,9 @@ enum leme_workspace_swipe leme_input_workspace_swipe_begin(
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
 
-  device = event->pointer != NULL ? &event->pointer->base : NULL;
-  natural_scroll = leme_input_gesture_natural_scroll(server, device);
+  device = event->device;
+  natural_scroll =
+      event->direct || leme_input_gesture_natural_scroll(server, device);
   focused_id = leme_output_tags(output)->focused_id;
   initial_pos = leme_tags_position(leme_output_tags(output));
 
@@ -210,7 +211,7 @@ enum leme_workspace_swipe leme_input_workspace_swipe_begin(
   server->gesture.mode = mode;
   server->gesture.active = true;
   server->gesture.engaged = is_takeover;
-  server->gesture.pointer = event->pointer;
+  server->gesture.device = event->device;
   server->gesture.output = output;
   server->gesture.natural_scroll = natural_scroll;
   server->gesture.initial_position = initial_pos;
@@ -245,9 +246,9 @@ enum leme_workspace_swipe leme_input_workspace_swipe_begin(
                      : LEME_WORKSPACE_SWIPE_PENDING;
 }
 
-enum leme_workspace_swipe leme_input_workspace_swipe_update(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_update_event *event) {
+enum leme_workspace_swipe
+leme_input_workspace_swipe_update(struct leme_server *server,
+                                  const struct leme_gesture_event *event) {
   struct leme_output *output;
   const struct leme_workspace_switch_gesture_settings *settings;
   double effective_dx;
@@ -255,8 +256,8 @@ enum leme_workspace_swipe leme_input_workspace_swipe_update(
   if (server == NULL || !server->gesture.active || event == NULL) {
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
-  if (server->gesture.pointer != NULL && event->pointer != NULL &&
-      event->pointer != server->gesture.pointer) {
+  if (server->gesture.device != NULL && event->device != NULL &&
+      event->device != server->gesture.device) {
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
   if (!isfinite(event->dx) || !isfinite(event->dy)) {
@@ -273,7 +274,8 @@ enum leme_workspace_swipe leme_input_workspace_swipe_update(
   }
 
   settings = &server->config->gestures.workspace_switch;
-  if (settings->distance <= 0.0 || !isfinite(settings->distance)) {
+  const double distance = event->direct ? event->extent_x : settings->distance;
+  if (distance <= 0.0 || !isfinite(distance)) {
     leme_input_workspace_gesture_cancel(server);
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
@@ -346,7 +348,7 @@ enum leme_workspace_swipe leme_input_workspace_swipe_update(
     server->gesture.engaged = true;
   }
 
-  const double delta = effective_dx / settings->distance;
+  const double delta = effective_dx / distance;
   const double next_displacement = server->gesture.displacement + delta;
   const double raw = server->gesture.initial_position + next_displacement;
 
@@ -370,9 +372,8 @@ enum leme_workspace_swipe leme_input_workspace_swipe_update(
   return LEME_WORKSPACE_SWIPE_ENGAGED;
 }
 
-void leme_input_workspace_swipe_end(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_end_event *event) {
+void leme_input_workspace_swipe_end(struct leme_server *server,
+                                    const struct leme_gesture_event *event) {
   struct leme_output *output;
   const struct leme_workspace_switch_gesture_settings *settings;
   uint16_t target_id;
@@ -382,8 +383,8 @@ void leme_input_workspace_swipe_end(
   if (server == NULL || !server->gesture.active || event == NULL) {
     return;
   }
-  if (server->gesture.pointer != NULL && event->pointer != NULL &&
-      event->pointer != server->gesture.pointer) {
+  if (server->gesture.device != NULL && event->device != NULL &&
+      event->device != server->gesture.device) {
     return;
   }
   leme_session_notify_activity(server);

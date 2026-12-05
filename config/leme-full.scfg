@@ -14,6 +14,18 @@ tags {
         gap 4
         split_ratio 0.5
     }
+    tag special {
+        layout dwindle
+        inset 40
+        dim 0.4
+    }
+    tag special:music {
+        layout grid
+    }
+    overview {
+        layout grid
+        strip bottom
+    }
 }
 
 style {
@@ -145,6 +157,11 @@ output "DP-2" {
 #     output "eDP-1" {
 #         mode 1920x1080
 #         scale 1.25
+#         # Turn with the accelerometer of a tablet or convertible:
+#         # auto_rotate true
+#         # rotate_delay 500           # ms a new orientation has to hold
+#         # rotate_allow normal 90 270 # orientations it may pick
+#         # rotate_mount normal        # try 90, 180, 270 or flipped if it turns wrong
 #     }
 # } else {
 #     output "DP-1" {
@@ -166,6 +183,14 @@ pointer "Razer Razer DeathAdder V2" {
     accel_speed 0.0
 }
 
+# Touchscreens work without this. A block with a device name sets one device.
+# touch {
+#     enabled true
+# }
+# touch "ELAN22CA:00 04F3:22CA" {
+#     output eDP-1
+# }
+
 # The experimental desktop layout. Turn it on per tag with `layout desktop`
 # in tags, or with switch_layout.
 # desktop {
@@ -182,6 +207,25 @@ pointer "Razer Razer DeathAdder V2" {
 #         deceleration 0.997
 #         velocity_window 150
 #         occupied false # true skips tags without windows
+#     }
+#     binds {
+#         fire threshold # threshold or release
+#         distance 100
+#         scale 0.25
+#         scroll 40
+#     }
+#     overview {
+#         distance 300
+#         threshold 0.5
+#     }
+#     special {
+#         distance 300
+#         threshold 0.5
+#     }
+#     touch {
+#         edge 3 # mm from a screen edge where a screen: swipe can start
+#         start_distance 2 # mm
+#         finger_wait 60 # ms
 #     }
 # }
 

@@ -523,6 +523,11 @@ static const struct leme_option_group leme_live_groups[] = {
      .path_count = 1,
      .block = &leme_live_pointer_block,
      .fields = offsetof(struct leme_config, pointer_defaults.fields)},
+    {.path = {"touch"},
+     .path_count = 1,
+     .block = &leme_touch_block,
+     .base = offsetof(struct leme_config, touch_defaults),
+     .fields = offsetof(struct leme_config, touch_defaults.fields)},
     {.path = {"publication"},
      .path_count = 1,
      .block = &leme_publication_block},
@@ -538,6 +543,22 @@ static const struct leme_option_group leme_live_groups[] = {
      .path_count = 2,
      .block = &leme_edges_block,
      .base = offsetof(struct leme_config, gestures.edges)},
+    {.path = {"gestures", "binds"},
+     .path_count = 2,
+     .block = &leme_gesture_binds_block,
+     .base = offsetof(struct leme_config, gestures.binds)},
+    {.path = {"gestures", "overview"},
+     .path_count = 2,
+     .block = &leme_gesture_overview_block,
+     .base = offsetof(struct leme_config, gestures.overview)},
+    {.path = {"gestures", "special"},
+     .path_count = 2,
+     .block = &leme_gesture_special_block,
+     .base = offsetof(struct leme_config, gestures.special)},
+    {.path = {"gestures", "touch"},
+     .path_count = 2,
+     .block = &leme_gesture_touch_block,
+     .base = offsetof(struct leme_config, gestures.touch)},
 };
 
 struct leme_config_prepared_set {
@@ -681,7 +702,7 @@ convert_value(const struct leme_server *server,
         const struct leme_binding *binding = &mode->bindings[j];
 
         if (binding->trigger == LEME_BINDING_SWIPE &&
-            binding->fingers == out->integer &&
+            binding->fingers == out->integer && binding->modifiers == 0 &&
             binding->direction != LEME_GESTURE_UP &&
             binding->direction != LEME_GESTURE_DOWN) {
           return set_err(error, LEME_CONTROL_INVALID_ARGUMENT,
@@ -954,6 +975,9 @@ static void refresh_setting(struct leme_server *server,
   case LEME_OPTION_EFFECT_FINGERS:
     leme_input_workspace_gesture_reset(server);
     leme_input_apply_pointer_config(server, server->config);
+    return;
+  case LEME_OPTION_EFFECT_TOUCH:
+    leme_input_apply_touch_config(server);
     return;
   }
 }

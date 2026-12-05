@@ -17,6 +17,7 @@
 #include "render/render.h"
 #include "shell/layer.h"
 #include "shell/policy.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "workspace/tag.h"
 
@@ -136,7 +137,8 @@ static void leme_input_pointer_handle_rebase(void *data) {
 }
 
 void leme_input_pointer_rebase(struct leme_server *server) {
-  if (server->display == NULL || server->pointer_rebase_idle != NULL) {
+  if (server->display == NULL || server->cursor == NULL ||
+      server->pointer_rebase_idle != NULL) {
     return;
   }
   server->pointer_rebase_idle =
@@ -197,6 +199,27 @@ static void leme_input_handle_motion(struct wl_listener *listener, void *data) {
   leme_input_process_motion(server, event->time_msec, NULL, true);
 }
 
+void leme_input_pointer_warp(struct leme_server *server,
+                             struct wlr_input_device *device,
+                             uint32_t time_msec, double lx, double ly) {
+  double dx = lx - server->cursor->x;
+  double dy = ly - server->cursor->y;
+
+  if (leme_input_pointer_grab_active(server)) {
+    wlr_cursor_move(server->cursor, device, dx, dy);
+    wlr_seat_pointer_notify_motion(server->seat, time_msec, server->cursor->x,
+                                   server->cursor->y);
+    return;
+  }
+  if (leme_input_protocols_constrain_motion(server, &dx, &dy)) {
+    return;
+  }
+  wlr_cursor_move(server->cursor, device, dx, dy);
+  leme_data_update_drag_icon(server);
+  leme_desk_drag_motion(server);
+  leme_input_process_motion(server, time_msec, NULL, true);
+}
+
 static void leme_input_handle_motion_absolute(struct wl_listener *listener,
                                               void *data) {
   struct leme_server *server =
@@ -204,36 +227,88 @@ static void leme_input_handle_motion_absolute(struct wl_listener *listener,
   struct wlr_pointer_motion_absolute_event *event = data;
   double layout_x;
   double layout_y;
-  double dx;
-  double dy;
 
   leme_session_notify_activity(server);
   leme_input_cursor_activity(server, event->time_msec);
   wlr_cursor_absolute_to_layout_coords(server->cursor, &event->pointer->base,
                                        event->x, event->y, &layout_x,
                                        &layout_y);
-  dx = layout_x - server->cursor->x;
-  dy = layout_y - server->cursor->y;
+  leme_input_pointer_warp(server, &event->pointer->base, event->time_msec,
+                          layout_x, layout_y);
+}
+
+void leme_input_focus_hit(struct leme_server *server,
+                          const struct leme_render_hit *hit) {
+  if (leme_session_locked(server)) {
+    return;
+  }
+  if (hit->container != NULL) {
+    leme_view_focus(hit->container->focused);
+  }
+  if (leme_view_policy_hover_focus(hit->view) &&
+      (hit->view != server->focused_view ||
+       leme_input_pointer_view_layout(server, hit->view) ==
+           LEME_LAYOUT_DESKTOP)) {
+    leme_view_focus(hit->view);
+  }
+}
+
+bool leme_input_pointer_button(struct leme_server *server, uint32_t time_msec,
+                               uint32_t button,
+                               enum wl_pointer_button_state state) {
+  const struct wlr_pointer_button_event pressed = {
+      .time_msec = time_msec, .button = button, .state = state};
+  const struct wlr_pointer_button_event *event = &pressed;
+  struct leme_render_hit hit;
+  bool inhibited;
+
+  if (leme_desk_owner_handle_button(server, event)) {
+    return false;
+  }
   if (leme_input_pointer_grab_active(server)) {
-    wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
-    wlr_seat_pointer_notify_motion(server->seat, event->time_msec,
-                                   server->cursor->x, server->cursor->y);
-    return;
+    wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                   event->button, event->state);
+    return false;
   }
-  if (leme_input_protocols_constrain_motion(server, &dx, &dy)) {
-    return;
+  inhibited = leme_input_protocols_shortcuts_inhibited(server);
+  leme_input_process_motion(server, event->time_msec, &hit, true);
+  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED &&
+      !leme_session_locked(server) && hit.view == NULL &&
+      hit.container == NULL && hit.layer == NULL && hit.surface == NULL) {
+    struct leme_output *under =
+        leme_output_at(server, server->cursor->x, server->cursor->y);
+
+    if (leme_special_shown(under) &&
+        !leme_special_contains(under, server->cursor->x, server->cursor->y) &&
+        leme_special_toggle(under, leme_special_shown_id(under))) {
+      return false;
+    }
   }
-  wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
-  leme_data_update_drag_icon(server);
-  leme_desk_drag_motion(server);
-  leme_input_process_motion(server, event->time_msec, NULL, true);
+  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    leme_input_focus_hit(server, &hit);
+  }
+  if (leme_input_pointer_try_compositor_grab(server, &hit, event, inhibited) ||
+      leme_input_pointer_try_edge_resize(server, &hit, event)) {
+    wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                   event->button, event->state);
+    return false;
+  }
+  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
+    if (leme_desk_buttons_handle_button(server, &hit, event) ||
+        leme_desk_handle_button(server, &hit, event) ||
+        leme_desk_strip_handle_button(server, &hit, event)) {
+      return false;
+    }
+    leme_layer_focus_on_button(hit.layer);
+  }
+  wlr_seat_pointer_notify_button(server->seat, event->time_msec, event->button,
+                                 event->state);
+  return hit.surface != NULL;
 }
 
 static void leme_input_handle_button(struct wl_listener *listener, void *data) {
   struct leme_server *server = wl_container_of(listener, server, cursor_button);
-  struct wlr_pointer_button_event *event = data;
-  struct leme_render_hit hit;
-  bool inhibited;
+  const struct wlr_pointer_button_event *event = data;
 
   leme_session_notify_activity(server);
   if (leme_input_pointer_edge_mutes(server, event->pointer,
@@ -245,43 +320,64 @@ static void leme_input_handle_button(struct wl_listener *listener, void *data) {
     return;
   }
   leme_input_cursor_activity(server, event->time_msec);
-  if (leme_desk_owner_handle_button(server, event)) {
-    return;
+  (void)leme_input_pointer_button(server, event->time_msec, event->button,
+                                  event->state);
+}
+
+static bool
+leme_input_scroll_binding(struct leme_server *server,
+                          const struct wlr_pointer_axis_event *event) {
+  const size_t axis =
+      event->orientation == WL_POINTER_AXIS_HORIZONTAL_SCROLL ? 1 : 0;
+  const double sign =
+      event->relative_direction == WL_POINTER_AXIS_RELATIVE_DIRECTION_INVERTED
+          ? -1.0
+          : 1.0;
+  const double delta = sign * event->delta;
+  const double step = server->config->gestures.binds.scroll;
+  const uint32_t modifiers = leme_input_modifiers(server);
+
+  if (delta == 0.0) {
+    const bool bound = server->scroll_bound[axis];
+
+    server->scroll_bound[axis] = false;
+    server->scroll_travel[axis] = 0.0;
+    return bound;
   }
-  if (leme_input_pointer_grab_active(server)) {
-    wlr_seat_pointer_notify_button(server->seat, event->time_msec,
-                                   event->button, event->state);
-    return;
+  const enum leme_gesture_direction direction =
+      axis == 1 ? (delta < 0.0 ? LEME_GESTURE_LEFT : LEME_GESTURE_RIGHT)
+                : (delta < 0.0 ? LEME_GESTURE_UP : LEME_GESTURE_DOWN);
+  const bool blocked = leme_input_protocols_shortcuts_inhibited(server) ||
+                       leme_session_locked(server) ||
+                       leme_input_pointer_grab_active(server) ||
+                       server->seat->drag != NULL;
+
+  server->scroll_bound[axis] =
+      !blocked && leme_input_gesture_binding(server, LEME_SOURCE_PAD,
+                                             LEME_BINDING_SCROLL, 0, modifiers,
+                                             direction, LEME_EDGE_NONE) != NULL;
+  if (!server->scroll_bound[axis]) {
+    server->scroll_travel[axis] = 0.0;
+    return false;
   }
-  inhibited = leme_input_protocols_shortcuts_inhibited(server);
-  leme_input_process_motion(server, event->time_msec, &hit, true);
-  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED &&
-      !leme_session_locked(server) && hit.container != NULL) {
-    leme_view_focus(hit.container->focused);
-  }
-  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED &&
-      !leme_session_locked(server) && leme_view_policy_hover_focus(hit.view) &&
-      (hit.view != server->focused_view ||
-       leme_input_pointer_view_layout(server, hit.view) ==
-           LEME_LAYOUT_DESKTOP)) {
-    leme_view_focus(hit.view);
-  }
-  if (leme_input_pointer_try_compositor_grab(server, &hit, event, inhibited) ||
-      leme_input_pointer_try_edge_resize(server, &hit, event)) {
-    wlr_seat_pointer_notify_button(server->seat, event->time_msec,
-                                   event->button, event->state);
-    return;
-  }
-  if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (leme_desk_buttons_handle_button(server, &hit, event) ||
-        leme_desk_handle_button(server, &hit, event) ||
-        leme_desk_strip_handle_button(server, &hit, event)) {
-      return;
+  const bool wheel = (event->source == WL_POINTER_AXIS_SOURCE_WHEEL ||
+                      event->source == WL_POINTER_AXIS_SOURCE_WHEEL_TILT) &&
+                     event->delta_discrete != 0;
+  const int steps = leme_scroll_steps(
+      &server->scroll_travel[axis],
+      wheel ? sign * event->delta_discrete / 120.0 * step : delta, step);
+
+  for (int fired = 0; fired < abs(steps); fired++) {
+    const struct leme_binding *binding =
+        leme_input_gesture_binding(server, LEME_SOURCE_PAD, LEME_BINDING_SCROLL,
+                                   0, modifiers, direction, LEME_EDGE_NONE);
+
+    if (binding == NULL) {
+      break;
     }
-    leme_layer_focus_on_button(hit.layer);
+    leme_input_gesture_run(server, binding);
   }
-  wlr_seat_pointer_notify_button(server->seat, event->time_msec, event->button,
-                                 event->state);
+  return true;
 }
 
 static void leme_input_handle_axis(struct wl_listener *listener, void *data) {
@@ -296,7 +392,8 @@ static void leme_input_handle_axis(struct wl_listener *listener, void *data) {
     return;
   }
   leme_input_cursor_activity(server, event->time_msec);
-  if (leme_desk_owner_handle_axis(server, event)) {
+  if (leme_desk_owner_handle_axis(server, event) ||
+      leme_input_scroll_binding(server, event)) {
     return;
   }
   const double factor = pointer != NULL ? pointer->scroll_factor : 1.0;
@@ -325,9 +422,16 @@ static void leme_input_handle_set_cursor(struct wl_listener *listener,
           server, server->seat->pointer_state.focused_surface) &&
       server->seat->pointer_state.focused_client == event->seat_client) {
     leme_desktop_cursor_surface_set(server, event->seat_client);
-    wlr_cursor_set_surface(server->cursor, event->surface, event->hotspot_x,
-                           event->hotspot_y);
+    if (!server->cursor_touch) {
+      wlr_cursor_set_surface(server->cursor, event->surface, event->hotspot_x,
+                             event->hotspot_y);
+    }
   }
+}
+
+static struct wlr_input_device *
+leme_input_pointer_base(struct wlr_pointer *pointer) {
+  return pointer == NULL ? NULL : &pointer->base;
 }
 
 static void leme_input_handle_swipe_begin(struct wl_listener *listener,
@@ -339,7 +443,12 @@ static void leme_input_handle_swipe_begin(struct wl_listener *listener,
   if (!leme_input_pointer_edge_mutes(server, event->pointer,
                                      LEME_EDGE_EVENT_GESTURE, 0)) {
     leme_input_cursor_activity(server, event->time_msec);
-    leme_input_gesture_swipe_begin(server, event);
+    leme_input_gesture_swipe_begin(
+        server, &(struct leme_gesture_event){
+                    .device = leme_input_pointer_base(event->pointer),
+                    .time_msec = event->time_msec,
+                    .fingers = event->fingers,
+                });
   }
 }
 
@@ -347,16 +456,30 @@ static void leme_input_handle_swipe_update(struct wl_listener *listener,
                                            void *data) {
   struct leme_server *server =
       wl_container_of(listener, server, cursor_swipe_update);
+  const struct wlr_pointer_swipe_update_event *event = data;
 
-  leme_input_gesture_swipe_update(server, data);
+  leme_input_gesture_swipe_update(
+      server, &(struct leme_gesture_event){
+                  .device = leme_input_pointer_base(event->pointer),
+                  .time_msec = event->time_msec,
+                  .fingers = event->fingers,
+                  .dx = event->dx,
+                  .dy = event->dy,
+              });
 }
 
 static void leme_input_handle_swipe_end(struct wl_listener *listener,
                                         void *data) {
   struct leme_server *server =
       wl_container_of(listener, server, cursor_swipe_end);
+  const struct wlr_pointer_swipe_end_event *event = data;
 
-  leme_input_gesture_swipe_end(server, data);
+  leme_input_gesture_swipe_end(
+      server, &(struct leme_gesture_event){
+                  .device = leme_input_pointer_base(event->pointer),
+                  .time_msec = event->time_msec,
+                  .cancelled = event->cancelled,
+              });
 }
 
 static void leme_input_handle_pinch_begin(struct wl_listener *listener,
@@ -368,7 +491,12 @@ static void leme_input_handle_pinch_begin(struct wl_listener *listener,
   if (!leme_input_pointer_edge_mutes(server, event->pointer,
                                      LEME_EDGE_EVENT_GESTURE, 0)) {
     leme_input_cursor_activity(server, event->time_msec);
-    leme_input_gesture_pinch_begin(server, event);
+    leme_input_gesture_pinch_begin(
+        server, &(struct leme_gesture_event){
+                    .device = leme_input_pointer_base(event->pointer),
+                    .time_msec = event->time_msec,
+                    .fingers = event->fingers,
+                });
   }
 }
 
@@ -376,16 +504,32 @@ static void leme_input_handle_pinch_update(struct wl_listener *listener,
                                            void *data) {
   struct leme_server *server =
       wl_container_of(listener, server, cursor_pinch_update);
+  const struct wlr_pointer_pinch_update_event *event = data;
 
-  leme_input_gesture_pinch_update(server, data);
+  leme_input_gesture_pinch_update(
+      server, &(struct leme_gesture_event){
+                  .device = leme_input_pointer_base(event->pointer),
+                  .time_msec = event->time_msec,
+                  .fingers = event->fingers,
+                  .dx = event->dx,
+                  .dy = event->dy,
+                  .scale = event->scale,
+                  .rotation = event->rotation,
+              });
 }
 
 static void leme_input_handle_pinch_end(struct wl_listener *listener,
                                         void *data) {
   struct leme_server *server =
       wl_container_of(listener, server, cursor_pinch_end);
+  const struct wlr_pointer_pinch_end_event *event = data;
 
-  leme_input_gesture_pinch_end(server, data);
+  leme_input_gesture_pinch_end(
+      server, &(struct leme_gesture_event){
+                  .device = leme_input_pointer_base(event->pointer),
+                  .time_msec = event->time_msec,
+                  .cancelled = event->cancelled,
+              });
 }
 
 static void leme_input_handle_hold_begin(struct wl_listener *listener,
@@ -397,7 +541,12 @@ static void leme_input_handle_hold_begin(struct wl_listener *listener,
   if (!leme_input_pointer_edge_mutes(server, event->pointer,
                                      LEME_EDGE_EVENT_GESTURE, 0)) {
     leme_input_cursor_activity(server, event->time_msec);
-    leme_input_gesture_hold_begin(server, event);
+    leme_input_gesture_hold_begin(
+        server, &(struct leme_gesture_event){
+                    .device = leme_input_pointer_base(event->pointer),
+                    .time_msec = event->time_msec,
+                    .fingers = event->fingers,
+                });
   }
 }
 
@@ -405,8 +554,14 @@ static void leme_input_handle_hold_end(struct wl_listener *listener,
                                        void *data) {
   struct leme_server *server =
       wl_container_of(listener, server, cursor_hold_end);
+  const struct wlr_pointer_hold_end_event *event = data;
 
-  leme_input_gesture_hold_end(server, data);
+  leme_input_gesture_hold_end(
+      server, &(struct leme_gesture_event){
+                  .device = leme_input_pointer_base(event->pointer),
+                  .time_msec = event->time_msec,
+                  .cancelled = event->cancelled,
+              });
 }
 
 void leme_input_pointer_events_init(struct leme_server *server) {

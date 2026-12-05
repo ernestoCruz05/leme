@@ -96,10 +96,13 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
                                              const struct leme_binding *binding,
                                              struct leme_public_value **out) {
   static const char *const kinds[] = {
-      [LEME_BINDING_SWIPE] = "swipe",
-      [LEME_BINDING_PINCH] = "pinch",
-      [LEME_BINDING_HOLD] = "hold",
-      [LEME_BINDING_EDGE] = "edge",
+      [LEME_BINDING_SWIPE] = "swipe",   [LEME_BINDING_PINCH] = "pinch",
+      [LEME_BINDING_HOLD] = "hold",     [LEME_BINDING_EDGE] = "edge",
+      [LEME_BINDING_SCROLL] = "scroll", [LEME_BINDING_SCREEN] = "screen",
+  };
+  static const char *const sources[] = {
+      [LEME_SOURCE_PAD] = "pad",
+      [LEME_SOURCE_TOUCH] = "touch",
   };
   static const char *const edges[] = {
       [LEME_EDGE_LEFT] = "left",
@@ -122,6 +125,12 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
       return leme_public_fail(b, LEME_PUBLIC_INVALID);
   }
   const bool lever = binding->trigger == LEME_BINDING_SWITCH;
+  const bool flat =
+      binding->edge == LEME_EDGE_TOP || binding->edge == LEME_EDGE_BOTTOM;
+  const enum leme_edge_side half =
+      binding->half == LEME_EDGE_FIRST
+          ? (flat ? LEME_EDGE_LEFT : LEME_EDGE_TOP)
+          : (flat ? LEME_EDGE_RIGHT : LEME_EDGE_BOTTOM);
   struct leme_public_value *record = NULL, *modifiers = NULL, *command = NULL,
                            *gesture = NULL, *toggle = NULL;
   if (!lever) {
@@ -140,7 +149,7 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
   if (key || lever) {
     if (leme_public_null(b, &gesture) != LEME_PUBLIC_OK)
       return leme_public_builder_status(b);
-  } else if (leme_public_object(b, 4, &gesture) != LEME_PUBLIC_OK ||
+  } else if (leme_public_object(b, 6, &gesture) != LEME_PUBLIC_OK ||
              leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("kind"),
                                   kinds[binding->trigger]) != LEME_PUBLIC_OK ||
              leme_public_put_int(b, gesture, LEME_PUBLIC_TEXT("fingers"),
@@ -149,7 +158,13 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
                                   directions[binding->direction]) !=
                  LEME_PUBLIC_OK ||
              leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("edge"),
-                                  edges[binding->edge]) != LEME_PUBLIC_OK) {
+                                  edges[binding->edge]) != LEME_PUBLIC_OK ||
+             leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("half"),
+                                  binding->half == LEME_EDGE_WHOLE
+                                      ? NULL
+                                      : edges[half]) != LEME_PUBLIC_OK ||
+             leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("source"),
+                                  sources[binding->source]) != LEME_PUBLIC_OK) {
     return leme_public_builder_status(b);
   }
   if (leme_public_object(b, 6, &record) != LEME_PUBLIC_OK ||

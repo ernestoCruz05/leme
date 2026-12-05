@@ -12,6 +12,7 @@
 #include "render/workspace_effect.h"
 #include "shell/container.h"
 #include "shell/layer.h"
+#include "shell/special.h"
 #include "shell/view.h"
 
 #include <limits.h>
@@ -133,7 +134,7 @@ static bool leme_workspace_tag_is_capturable(const struct leme_output *output,
   struct leme_tag *tag;
   struct leme_view *view;
 
-  if (tag_id == 0 || tag_id > output->tags.max_tags) {
+  if (!leme_tags_id_valid(&output->tags, tag_id)) {
     return false;
   }
   tag = output->tags.table[tag_id];
@@ -237,7 +238,12 @@ bool leme_render_workspace_collect_tag(struct leme_output *output,
                                        struct wlr_scene_tree *composition,
                                        const struct leme_view *active_view,
                                        bool borders) {
-  if (!leme_workspace_tag_is_capturable(output, tag_id)) {
+  struct wlr_scene_tree *tiled = output->server->scene_tiled;
+  struct wlr_scene_tree *floating = output->server->scene_floating;
+
+  if (!leme_workspace_tag_is_capturable(output, tag_id) ||
+      (leme_tag_id_special(tag_id) &&
+       !leme_special_sources(output, &tiled, &floating))) {
     return false;
   }
   if (leme_workspace_tag_is_desktop(output, tag_id)) {
@@ -249,22 +255,20 @@ bool leme_render_workspace_collect_tag(struct leme_output *output,
           leme_workspace_coordinate_subtract(desk->node.y, output->full_box.y));
     }
   }
-  return leme_workspace_collect_parent(
-             output, tag_id,
-             &(struct leme_workspace_collection){
-                 .source = output->server->scene_tiled,
-                 .destination = composition,
-                 .borders = borders,
-             },
-             active_view) &&
-         leme_workspace_collect_parent(
-             output, tag_id,
-             &(struct leme_workspace_collection){
-                 .source = output->server->scene_floating,
-                 .destination = composition,
-                 .borders = borders,
-             },
-             active_view);
+  return leme_workspace_collect_parent(output, tag_id,
+                                       &(struct leme_workspace_collection){
+                                           .source = tiled,
+                                           .destination = composition,
+                                           .borders = borders,
+                                       },
+                                       active_view) &&
+         leme_workspace_collect_parent(output, tag_id,
+                                       &(struct leme_workspace_collection){
+                                           .source = floating,
+                                           .destination = composition,
+                                           .borders = borders,
+                                       },
+                                       active_view);
 }
 
 static void leme_workspace_transition_discard(
@@ -986,9 +990,6 @@ static void leme_render_workspace_transition_settle_apply(
                                                 frame->scalar);
 }
 
-static struct leme_animation_spring leme_workspace_gesture_spring(
-    const struct leme_workspace_animation_settings *settings);
-
 void leme_render_workspace_transition_settle(struct leme_output *output,
                                              double from_position,
                                              double to_position,
@@ -1053,7 +1054,8 @@ void leme_render_workspace_transition_settle(struct leme_output *output,
 
   spec = (struct leme_animation_spec){
       .kind = LEME_ANIMATION_KIND_SPRING,
-      .spring = leme_workspace_gesture_spring(&transition->settings),
+      .spring = leme_animation_release_spring(transition->settings.kind,
+                                              transition->settings.spring),
       .scalar_spring = true,
       .from_scalar = from_position,
       .to_scalar = to_position,
@@ -1110,16 +1112,4 @@ bool leme_render_workspace_transition_hides_container(
   return leme_overview_hides(container->tag->owner->output) ||
          leme_workspace_transition_hides_tag(container->tag->owner->output,
                                              container->tag->id);
-}
-
-static struct leme_animation_spring leme_workspace_gesture_spring(
-    const struct leme_workspace_animation_settings *settings) {
-  if (settings != NULL && settings->kind == LEME_ANIMATION_KIND_SPRING) {
-    return settings->spring;
-  }
-  return (struct leme_animation_spring){
-      .damping_ratio = 1.0,
-      .stiffness = 1000.0,
-      .epsilon = 0.0001,
-  };
 }

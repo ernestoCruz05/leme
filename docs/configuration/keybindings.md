@@ -137,12 +137,13 @@ them too:
 
 ```scfg
 binds "common" {
-    swipe:3:up          spawn wofi --show drun
-    SUPER+swipe:4:down  close_view
-    pinch:3:in          toggle_fullscreen
-    hold:4              mode resize
-    swipe:4             gesture_move
-    SUPER+swipe:4       gesture_resize
+    swipe:3:up           spawn wofi --show drun
+    SUPER+swipe:3:down   close_view
+    pinch:3:out          toggle_fullscreen
+    hold:4               mode resize
+    swipe:4:left         repeat focus left
+    SUPER+swipe:4        gesture_move
+    SUPER+SHIFT+swipe:4  gesture_resize
 }
 ```
 
@@ -154,21 +155,32 @@ binds "common" {
 | `hold:F` | 1 to 5 | none |
 | `hold:F:begin` | 1 to 5 | none |
 | `edge:SIDE:DIR` | 1 | `up`, `down` on the `left` and `right` edges; `left`, `right` on the `top` and `bottom` edges |
+| `screen:EDGE` | 1 | none, the swipe goes in from the `top`, `bottom`, `left` or `right` edge |
+| `scroll:DIR` | none | `up`, `down`, `left`, `right` |
 
-Swipes, pinches and holds run their command when you lift your fingers.
-`hold:F:begin` runs as soon as the fingers rest, even if they then swipe or
-pinch.
-Directions follow your fingers, whatever `natural_scroll` says, and `repeat`
-does not work on gestures.
+Swipes and pinches run their command once they have gone
+[far enough](gestures.md#bound-gestures), and holds when you lift your
+fingers. `hold:F:begin` runs as soon as the fingers rest, even if they then
+swipe or pinch. Directions follow your fingers, whatever `natural_scroll`
+says.
 [`gesture_move` and `gesture_resize`](../reference/commands.md#gestures) move
 or resize the window under the pointer with your fingers, like a SUPER-drag.
+
+`repeat` on a swipe with a direction runs the command again each time your
+fingers cover the swipe distance. A swipe or pinch bound to `toggle_overview`,
+`toggle_special` or `toggle_fullscreen` turns it on, and the same gesture the
+other way turns it off.
 
 Gestures without a binding go to the app under the pointer, so pinch to zoom
 still works in browsers.
 
 The [tag swipe](gestures.md) owns the left and right swipes on its finger
 count. With the default of 3 fingers, `swipe:3:left`, `swipe:3:right` and
-`swipe:3` are errors.
+`swipe:3` are errors without a modifier.
+
+Swipes, pinches and holds with three or more fingers also come from a
+[touchscreen](touch.md). `touch:` or `pad:` in front of the gesture, as in
+`touch:swipe:4:up`, binds it on that device only.
 
 ### Touchpad edges
 
@@ -187,6 +199,36 @@ binds "common" {
 The slide has to start within `size` mm of the edge and move along it right
 away. Anything else is a normal touch. `size` and `step` are set in the
 [gestures block](gestures.md#touchpad-edges).
+
+### Screen edges
+
+`screen:EDGE` is one finger swiping in from that edge of a touchscreen. A half
+after it limits the binding to that half of the edge:
+
+```scfg
+binds "common" {
+    screen:bottom     toggle_overview
+    screen:top:left   spawn wofi --show drun
+    screen:top:right  toggle_special
+}
+```
+
+The swipe has to start within `edge` mm of the edge, set in the
+[gestures block](gestures.md#touchscreen). With `toggle_overview`,
+`toggle_special` or `toggle_fullscreen`, the same swipe from the opposite edge
+turns it off again.
+
+### Scroll
+
+`scroll:DIR` binds scrolling, from a mouse wheel or two fingers on a touchpad.
+Without a modifier it takes that direction away from every app.
+
+```scfg
+binds "common" {
+    SUPER+scroll:up    spawn wpctl set-volume -l 1 @DEFAULT_AUDIO_SINK@ 5%+
+    SUPER+scroll:down  spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%-
+}
+```
 
 ## Lid and tablet switches
 

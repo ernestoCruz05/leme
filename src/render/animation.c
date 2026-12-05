@@ -507,6 +507,19 @@ leme_animation_spring_duration_ms(const struct leme_animation_spring *spring,
                                                         initial_velocity);
 }
 
+struct leme_animation_spring
+leme_animation_release_spring(enum leme_animation_kind kind,
+                              struct leme_animation_spring spring) {
+  if (kind == LEME_ANIMATION_KIND_SPRING) {
+    return spring;
+  }
+  return (struct leme_animation_spring){
+      .damping_ratio = 1.0,
+      .stiffness = 1000.0,
+      .epsilon = 0.0001,
+  };
+}
+
 static bool
 leme_animation_manager_ready(const struct leme_animation_manager *manager) {
   return manager != NULL && manager->animations.next != NULL;

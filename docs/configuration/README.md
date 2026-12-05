@@ -30,7 +30,8 @@ running config in place. See [configuration errors](config-errors.md).
 | [Outputs](outputs.md) | modes, placement, scale, behavior across outputs |
 | [Keyboard](keyboard.md) | XKB layouts and repeat |
 | [Pointer](pointer.md) | libinput settings, per device |
-| [Gestures](gestures.md) | touchpad workspace swipes |
+| [Touch](touch.md) | touchscreens, per device |
+| [Gestures](gestures.md) | touchpad and touchscreen swipes |
 | [Cursor](cursor.md) | cursor theme, size and hiding |
 | [Keybindings](keybindings.md) | binds, modes, binding groups |
 | [Startup and environment](startup-and-environment.md) | `exec` and `env` |

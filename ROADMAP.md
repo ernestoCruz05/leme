@@ -1,6 +1,6 @@
 # Leme roadmap
 
-Last updated: 2026-11-20
+Last updated: 2026-12-05
 
 Leme is early alpha. This page lists what works and what is planned. Setup and
 configuration are in the [documentation](docs/README.md), and missing features
@@ -20,13 +20,16 @@ in [limitations](docs/reference/limitations.md).
   add rounded corners and blur on the GLES2 and pixman renderers.
 - Outputs: persistent placement, hotplug, windows that return to their monitor,
   power control, outputs turned off from the config or a binding, adaptive
-  sync, night light and temporary changes from output managers. See
+  sync, night light, automatic rotation from the accelerometer and temporary
+  changes from output managers. See
   [multi-monitor](docs/guides/multi-monitor.md).
 - Input: keyboard layouts, binding modes, touchpad and mouse options, touchpad
   swipes between tags, [gesture bindings](docs/configuration/keybindings.md#gestures),
   touchpad edges, lid and tablet switch bindings, pinch and hold gestures in
-  apps, relative pointer, pointer constraints, shortcut inhibition, and virtual
-  keyboards and pointers.
+  apps, [touchscreens](docs/configuration/touch.md) with the same gestures
+  and screen edge swipes, relative pointer, pointer constraints, shortcut
+  inhibition, virtual keyboards and pointers, and
+  [input methods](docs/guides/input-methods.md).
 - Desktop integration: layer shell, session lock, idle notification and
   inhibition, clipboard, drag and drop, screen and window capture,
   [screen sharing](docs/guides/screen-sharing.md) through a portal, XDG
@@ -42,7 +45,6 @@ in [limitations](docs/reference/limitations.md).
 
 ## Next
 
-- Input methods and text input.
 - Animations for bars, launchers and notifications.
 - Moving and swapping tags between monitors.
 - Terminal swallowing.
@@ -51,7 +53,7 @@ in [limitations](docs/reference/limitations.md).
 ## Planned
 
 - Drop shadows.
-- Touchscreens, drawing tablets and pads.
+- Styluses, drawing tablets and pads.
 - Custom shaders: shaders compiled to SPIR-V, applied to windows or outputs on
   both the GLES2 and Vulkan renderers.
 - Supervision recipes for services started without systemd or from `exec`.

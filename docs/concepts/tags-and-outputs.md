@@ -11,6 +11,11 @@ tags. `focus_next_tag occupied` skips every empty tag.
 
 Bars see the same tags, with ids that include the connector, such as `DP-1:3`.
 
+[Special tags](../configuration/tags.md#special-tags) sit outside the numbered
+ones. They are shown over the tag you are on, are not part of the navigation,
+and are shared by all outputs: showing one on another output moves its windows
+there.
+
 See [tags](../configuration/tags.md) for the settings and
 [outputs](../configuration/outputs.md) for placement and moving between
 outputs.

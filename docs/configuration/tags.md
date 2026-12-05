@@ -58,18 +58,70 @@ Outer and smart gaps come from [appearance](appearance.md#gaps). A reload only
 resets a tag's runtime layout and resize changes when its settings in the file
 changed.
 
+## Special tags
+
+A special tag sits outside the numbered ones. `toggle_special` slides it down
+over the tag you are on and slides it away again. There is one without a name,
+and `tag special:NAME` declares up to 7 more.
+
+```scfg
+tags {
+    tag special {
+        inset 40
+        dim 0.4
+    }
+    tag special:music
+}
+
+binds "common" {
+    SUPER+x        toggle_special
+    SUPER+SHIFT+x  move_view_to_tag special
+    SUPER+s        toggle_special music
+}
+```
+
+They take the [per-tag settings](#per-tag-settings) and two of their own:
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `inset` | `0` to `500` | `40` | margin between the usable area and the special tag, in px |
+| `dim` | `0` to `1` | `0.4` | how dark the tag underneath gets |
+
+A special tag holds one set of windows for all outputs, so showing it on
+another output moves its windows there. It cannot use the `desktop` layout,
+and it is not in the overview or the tag swipe.
+
 ## Overview
 
 `toggle_overview` shows the focused output's tags as thumbnails, to pick one or
 reorder them. A moved tag takes the number of the slot it lands in, and the
 tags in between shift by one.
 
-| Key | Effect |
-| --- | --- |
-| arrows | select a tag |
-| `Return` | go to the selected tag |
-| `Space` | lift the selected tag, move it with the arrows, drop it with `Space` or `Return` |
-| `Escape` | put a lifted tag back, or close |
+`grid` shows every tag at the same size. `strip` shows the selected tag large
+with the others in a row, and its windows can be picked or dragged onto
+another tag. `toggle_overview strip` opens that layout whatever the setting.
 
-A click goes to a tag and a drag moves it. The keys are the default bindings
-of the [`overview` mode](keybindings.md#modes).
+```scfg
+tags {
+    overview {
+        layout grid
+        strip bottom
+    }
+}
+```
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `layout` | `grid`, `strip` | `grid` | layout a plain `toggle_overview` opens |
+| `strip` | `bottom`, `top` | `bottom` | where the row of tags sits in the `strip` layout |
+
+| Key | `grid` | `strip` |
+| --- | --- | --- |
+| left, right | select a tag | select a tag, which becomes the large one |
+| up, down | select a tag | step through the windows of the large tag |
+| `Return` | go to the selected tag | go to the selected tag, or to the highlighted window |
+| `Space` | lift the selected tag, move it with the arrows, drop it with `Space` or `Return` | the same |
+| `Escape` | put a lifted tag back, or close | the same |
+
+A click goes to a tag or window and a drag moves it. The keys are the default
+bindings of the [`overview` mode](keybindings.md#modes).

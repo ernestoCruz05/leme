@@ -61,6 +61,7 @@ static void leme_data_handle_request_start_drag(struct wl_listener *listener,
   struct leme_data *exchange =
       wl_container_of(listener, exchange, request_start_drag);
   struct wlr_seat_request_start_drag_event *event = data;
+  struct wlr_touch_point *point = NULL;
 
   if (leme_session_locked(exchange->server)) {
     if (event->drag->source != NULL) {
@@ -77,7 +78,13 @@ static void leme_data_handle_request_start_drag(struct wl_listener *listener,
                                 event->serial);
     return;
   }
-  wlr_log(WLR_ERROR, "%s", "leme: rejected drag with invalid pointer serial");
+  if (wlr_seat_validate_touch_grab_serial(exchange->server->seat, event->origin,
+                                          event->serial, &point)) {
+    wlr_seat_start_touch_drag(exchange->server->seat, event->drag,
+                              event->serial, point);
+    return;
+  }
+  wlr_log(WLR_ERROR, "%s", "leme: rejected drag with invalid serial");
   if (event->drag->source != NULL) {
     wlr_data_source_destroy(event->drag->source);
   }

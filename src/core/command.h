@@ -118,6 +118,8 @@ const char *leme_command_placement_name(enum leme_view_placement placement);
 const struct leme_command_spec *leme_command_spec(enum leme_command_type type);
 bool leme_command_words(const struct leme_command *command,
                         struct leme_command_word *words, size_t *count);
+bool leme_command_special_name_valid(const char *name);
+const char *leme_command_special_name(const struct leme_command *command);
 bool leme_command_execute(struct leme_server *server,
                           const struct leme_command *command);
 

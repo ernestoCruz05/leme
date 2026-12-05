@@ -13,6 +13,7 @@
 #include "shell/layer_layout.h"
 #include "shell/policy.h"
 #include "shell/scratchpad.h"
+#include "shell/special.h"
 #include "shell/sticky.h"
 #include "render/render.h"
 #include "render/workspace_transition.h"
@@ -122,7 +123,7 @@ leme_output_select_mode(struct wlr_output *output,
   return best;
 }
 
-static const struct leme_output_config *
+const struct leme_output_config *
 leme_output_config_for(const struct leme_config *config, const char *name) {
   size_t index;
 
@@ -226,6 +227,9 @@ static bool leme_output_build_plans(struct leme_server *server,
                                       .scale = 1.0f,
                                       .transform = LEME_OUTPUT_TRANSFORM_NORMAL,
                                   };
+    if (plan->entry.auto_rotate && output->rotation.set) {
+      plan->entry.transform = output->rotation.chosen;
+    }
     plan->enabled = output->power_on && !output->disabled;
     plan->mode = leme_output_select_mode(output->wlr_output, &plan->entry);
     if (plan->entry.has_mode && plan->mode == NULL) {
@@ -767,11 +771,13 @@ static bool leme_output_reconcile(struct leme_server *server,
       const struct leme_box previous = output->full_box;
 
       leme_output_refresh_geometry(output);
+      leme_special_sync(output);
       if (previous.width < 1 || previous.height < 1 ||
           leme_output_boxes_equal(previous, output->full_box)) {
         continue;
       }
-      for (uint16_t id = 1; id <= output->tags.max_tags; id++) {
+      for (uint16_t id = 1; id != 0;
+           id = leme_tags_next_id(&output->tags, id)) {
         struct leme_view *view;
 
         if (output->tags.table[id] == NULL) {
@@ -1132,6 +1138,7 @@ bool leme_output_set_power(struct leme_output *output, bool on) {
     output->power_on = on;
     leme_public_server_invalidate(output->server);
   }
+  leme_rotation_refresh(output->server);
   return true;
 }
 
@@ -1468,6 +1475,7 @@ static void leme_output_handle_manager_apply(struct wl_listener *listener,
       }
     }
     leme_output_publish_configuration(server);
+    leme_rotation_manual(server);
   }
 }
 
@@ -1578,6 +1586,7 @@ bool leme_output_set_enabled(struct leme_output *output, bool enabled) {
       return false;
     }
     leme_output_restore_homes(output);
+    leme_rotation_refresh(server);
     return true;
   }
   successor = leme_output_enabled_besides(server, output);
@@ -1604,6 +1613,7 @@ bool leme_output_set_enabled(struct leme_output *output, bool enabled) {
     return false;
   }
   leme_output_refresh_restored(server);
+  leme_rotation_refresh(server);
   return true;
 }
 
@@ -1728,6 +1738,8 @@ static void leme_output_handle_destroy(struct wl_listener *listener,
     server->focused_output = successor;
     leme_session_output_changed(server);
   }
+  leme_special_destroy(output->special);
+  output->special = NULL;
   leme_tags_finish(&output->tags);
   if (server->config_store != NULL) {
     struct leme_control_target drop = {
@@ -1748,6 +1760,7 @@ static void leme_output_handle_destroy(struct wl_listener *listener,
   }
   leme_public_server_invalidate(server);
   leme_publication_invalidate(server);
+  leme_rotation_refresh(server);
 }
 
 static bool leme_output_init_tags(struct leme_output *output) {
@@ -1788,6 +1801,7 @@ static void leme_output_handle_new(struct wl_listener *listener, void *data) {
     free(output);
     return;
   }
+  output->special = leme_special_create(output);
   if (leme_public_model_available(server->public_model) &&
       leme_public_model_issue_id(server->public_model, &output->public_id) !=
           LEME_PUBLIC_OK) {
@@ -1828,6 +1842,7 @@ static void leme_output_handle_new(struct wl_listener *listener, void *data) {
   if (wlr_output->backend != server->headless_backend) {
     leme_output_retire_fallback(server);
   }
+  leme_rotation_refresh(server);
 }
 
 bool leme_output_init(struct leme_server *server) {
@@ -1848,6 +1863,7 @@ bool leme_output_init(struct leme_server *server) {
   wl_list_init(&server->new_output.link);
   server->new_output.notify = leme_output_handle_new;
   wl_signal_add(&server->backend->events.new_output, &server->new_output);
+  leme_rotation_init(server);
   return true;
 }
 
@@ -1855,6 +1871,7 @@ void leme_output_finish(struct leme_server *server) {
   struct leme_output *output;
   struct leme_output *temporary;
 
+  leme_rotation_finish(server);
   if (server->output_manager_apply.link.next != NULL) {
     wl_list_remove(&server->output_manager_apply.link);
     server->output_manager_apply.link.next = NULL;
@@ -1882,6 +1899,8 @@ void leme_output_finish(struct leme_server *server) {
     wl_list_remove(&output->commit.link);
     wl_list_remove(&output->destroy.link);
     wl_list_remove(&output->link);
+    leme_special_destroy(output->special);
+    output->special = NULL;
     leme_tags_finish(&output->tags);
     free(output);
   }

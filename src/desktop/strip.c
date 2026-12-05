@@ -145,7 +145,7 @@ static bool leme_desk_strip_geometry(const struct leme_output *output) {
   const struct leme_desk_strip_output *state = output->desk_strip;
   return leme_box_equal(state->area, output->usable_box) &&
          state->scale == output->wlr_output->scale &&
-         state->tag == output->tags.focused_id;
+         state->tag == leme_tags_ring_focus(&output->tags);
 }
 
 static bool leme_desk_strip_ready(const struct leme_output *output) {
@@ -455,7 +455,8 @@ bool leme_desk_strip_sync_output(struct leme_output *output) {
     leme_desk_strip_hide(output);
     return true;
   }
-  struct leme_tag *tag = output->tags.table[output->tags.focused_id];
+  struct leme_tag *tag =
+      output->tags.table[leme_tags_ring_focus(&output->tags)];
   size_t count = 0;
   bool covered = false;
   bool same = output->desk_strip != NULL && !output->desk_strip->dirty &&
@@ -676,7 +677,7 @@ leme_desk_strip_release(struct leme_server *server,
     const struct leme_tag *tag =
         container != NULL ? container->tag : leme_ownership_tag(view);
     if (view == NULL || tag == NULL || tag->owner->output != output ||
-        tag->id != output->tags.focused_id) {
+        tag->id != leme_tags_ring_focus(&output->tags)) {
       return true;
     }
     const struct leme_public_id id = view->public_meta.id;

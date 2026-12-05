@@ -31,7 +31,8 @@ bool leme_workspace_public_urgent(const struct leme_server *server,
                                   const struct leme_output *output,
                                   uint16_t number) {
   if (server == NULL || output == NULL || number == 0 ||
-      number > output->tags.max_tags || number == output->tags.focused_id ||
+      number > output->tags.max_tags ||
+      number == leme_tags_ring_focus(&output->tags) ||
       server->workspace_entries.next == NULL)
     return false;
   const struct leme_workspace_entry *entry = NULL;
@@ -146,7 +147,7 @@ static void leme_workspace_sync_output(struct leme_server *server,
       }
     }
     entry->seen = true;
-    active = tags->focused_id == ids[index];
+    active = leme_tags_ring_focus(tags) == ids[index];
     if (active) {
       entry->urgent = false;
     }

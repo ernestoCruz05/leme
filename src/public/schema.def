@@ -23,9 +23,16 @@ PUBLIC_NUMBER(OPEN_RATIO, false, true, DBL_TRUE_MIN, true, 0x1.fffffffffffffp-1,
 PUBLIC_NUMBER(POINTER_SPEED, false, true, -1, true, 1, NONE)
 PUBLIC_NUMBER(DRAG_FINGERS, true, true, 0, true, 4, FINGERS)
 PUBLIC_NUMBER(SCROLL_FACTOR, false, true, DBL_TRUE_MIN, true, 100, NONE)
-PUBLIC_NUMBER(GESTURE_FINGERS, true, true, 1, true, 5, NONE)
+PUBLIC_NUMBER(GESTURE_FINGERS, true, true, 0, true, 5, NONE)
 PUBLIC_NUMBER(EDGE_SIZE, false, true, 2, true, 30, NONE)
 PUBLIC_NUMBER(EDGE_STEP, false, true, 1, true, 50, NONE)
+PUBLIC_NUMBER(TOUCH_EDGE, false, true, 1, true, 20, NONE)
+PUBLIC_NUMBER(TOUCH_START, false, true, 1, true, 10, NONE)
+PUBLIC_NUMBER(TOUCH_WAIT, true, true, 0, true, 300, NONE)
+PUBLIC_NUMBER(ROTATE_DELAY, true, true, 0, true, 5000, NONE)
+PUBLIC_NUMBER(BIND_DISTANCE, false, true, 16, false, 0, NONE)
+PUBLIC_NUMBER(BIND_SCALE, false, true, 0.1, true, 0x1.fffffffffffffp-1,
+              NONE)
 PUBLIC_NUMBER(TAG_NUMBER, true, true, 1, true, 64, NONE)
 PUBLIC_NUMBER(BLUR, true, true, 0, true, 64, NONE)
 PUBLIC_NUMBER(CURSOR_SIZE, true, true, 1, true, 512, NONE)
@@ -44,8 +51,9 @@ PUBLIC_ENUM(OUTPUT_TYPE, "output")
 PUBLIC_ENUM(INPUT_TYPE, "input")
 PUBLIC_ENUM(ENTITY_TYPE, "view", "tag", "output", "input")
 PUBLIC_ENUM(VIEW_KIND, "wayland", "xwayland")
-PUBLIC_ENUM(OWNER_KIND, "tag", "sticky", "scratchpad", "unassigned")
-PUBLIC_ENUM(INPUT_KIND, "keyboard", "pointer")
+PUBLIC_ENUM(OWNER_KIND, "tag", "special", "sticky", "scratchpad",
+            "unassigned")
+PUBLIC_ENUM(INPUT_KIND, "keyboard", "pointer", "touch")
 PUBLIC_ENUM(TRANSFORM, "normal", "90", "180", "270", "flipped", "flipped-90",
             "flipped-180", "flipped-270")
 PUBLIC_ENUM(CONFIG_TRANSFORM, "normal", "90", "180", "270")
@@ -57,7 +65,8 @@ PUBLIC_ENUM(POINTER_BUTTON, "left", "right", "middle", "side", "extra",
             "forward", "back", "task")
 PUBLIC_ENUM(TAP_BUTTON_MAP, "lrm", "lmr")
 PUBLIC_ENUM(DRAG_LOCK, "none", "timeout", "sticky")
-PUBLIC_ENUM(GESTURE_KIND, "swipe", "pinch", "hold", "edge")
+PUBLIC_ENUM(GESTURE_KIND, "swipe", "pinch", "hold", "edge", "scroll", "screen")
+PUBLIC_ENUM(GESTURE_SOURCE, "pad", "touch")
 PUBLIC_ENUM(GESTURE_DIRECTION, "up", "down", "left", "right", "in", "out",
             "begin")
 PUBLIC_ENUM(EDGE_SIDE, "left", "right", "top", "bottom")
@@ -70,6 +79,9 @@ PUBLIC_ENUM(COVERS, "none", "top", "overlay")
 PUBLIC_ENUM(SECONDARY_GPU, "on_demand", "always")
 PUBLIC_ENUM(ACTIVATION, "follow", "urgent", "ignore")
 PUBLIC_ENUM(GESTURE_MODE, "single", "scrub", "free")
+PUBLIC_ENUM(GESTURE_FIRE, "threshold", "release")
+PUBLIC_ENUM(OVERVIEW_LAYOUT, "grid", "strip")
+PUBLIC_ENUM(OVERVIEW_STRIP, "bottom", "top")
 PUBLIC_ENUM(BANNER_POSITION, "top", "bottom")
 PUBLIC_ENUM(RELATION, "left_of", "right_of", "top_of", "bottom_of")
 PUBLIC_ENUM(ANIMATION_KIND, "easing", "spring")
@@ -88,6 +100,7 @@ PUBLIC_ARRAY(TAGS, TAG)
 PUBLIC_ARRAY(OUTPUTS, OUTPUT)
 PUBLIC_ARRAY(INPUTS, INPUT)
 PUBLIC_ARRAY(MODES, AVAILABLE_MODE)
+PUBLIC_ARRAY(OUTPUT_SPECIALS, OUTPUT_SPECIAL)
 PUBLIC_SCHEMA(REFERENCE, "reference", false,
               PUBLIC_FIELD("type", ENTITY_TYPE, false, true, NULL, SENSITIVE,
                            ALWAYS, NULL, "Declared entity kind"),
@@ -157,7 +170,10 @@ PUBLIC_SCHEMA(
 PUBLIC_SCHEMA(
     OWNER, "owner", false,
     PUBLIC_FIELD("kind", OWNER_KIND, false, true, NULL, SENSITIVE, ALWAYS, NULL,
-                 "Tagged, sticky, scratchpad, or unassigned ownership"),
+                 "Tagged, special, sticky, scratchpad, or unassigned "
+                 "ownership"),
+    PUBLIC_FIELD("special_name", STRING, true, true, NULL, SENSITIVE, ALWAYS,
+                 NULL, "Named special tag only"),
     PUBLIC_FIELD("root", REF_VIEW, true, true, NULL, SENSITIVE, ALWAYS, NULL,
                  "Sticky-group root only"),
     PUBLIC_FIELD("scratchpad_name", STRING, true, true, NULL, SENSITIVE, ALWAYS,
@@ -237,7 +253,20 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("modes", MODES, false, true, NULL, SENSITIVE, ALWAYS, NULL,
                  "Supported modes sorted by width, height, then refresh"),
     PUBLIC_FIELD("active_tag", REF_TAG, true, true, NULL, SENSITIVE, ALWAYS,
-                 NULL, "Selected logical tag when available"))
+                 NULL, "Selected logical tag when available"),
+    PUBLIC_FIELD("special_tags", OUTPUT_SPECIALS, false, true, NULL,
+                 SENSITIVE, ALWAYS, NULL,
+                 "Special tags shown or holding views on this output"))
+PUBLIC_SCHEMA(OUTPUT_SPECIAL, "output_special", false,
+              PUBLIC_FIELD("name", STRING, true, true, NULL, SENSITIVE, ALWAYS,
+                           NULL, "Name; null for the unnamed special tag"),
+              PUBLIC_FIELD("shown", BOOLEAN, false, true, NULL, SENSITIVE,
+                           ALWAYS, NULL, "Shown over the active tag"),
+              PUBLIC_FIELD("view_count", COUNT, false, true, "count",
+                           SENSITIVE, ALWAYS, NULL,
+                           "Managed views on the special tag"),
+              PUBLIC_FIELD("layout", LAYOUT, false, true, NULL, SENSITIVE,
+                           ALWAYS, NULL, "Layout of the special tag"))
 PUBLIC_SCHEMA(CURRENT_MODE, "current_mode", false,
               PUBLIC_FIELD("width", POSITIVE_INT, false, true, "physical_px",
                            SENSITIVE, ALWAYS, NULL, "Physical mode width"),
@@ -377,6 +406,8 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD(
         "active", BOOLEAN, true, true, NULL, SENSITIVE, ALWAYS, NULL,
         "Backend session activity when available; not equivalent to unlocked"),
+    PUBLIC_FIELD("rotation_locked", BOOLEAN, false, true, NULL, SENSITIVE,
+                 ALWAYS, NULL, "True while automatic rotation is locked"),
     PUBLIC_FIELD("mode", NONEMPTY, false, true, NULL, SENSITIVE, ALWAYS, NULL,
                  "Current configured binding mode"),
     PUBLIC_FIELD("focused_view", REF_VIEW, true, true, NULL, SENSITIVE, ALWAYS,

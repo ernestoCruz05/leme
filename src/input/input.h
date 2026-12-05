@@ -15,6 +15,14 @@ enum leme_binding_trigger {
   LEME_BINDING_HOLD,
   LEME_BINDING_EDGE,
   LEME_BINDING_SWITCH,
+  LEME_BINDING_SCROLL,
+  LEME_BINDING_SCREEN,
+};
+
+enum leme_binding_source {
+  LEME_SOURCE_ANY,
+  LEME_SOURCE_PAD,
+  LEME_SOURCE_TOUCH,
 };
 
 enum leme_switch_kind {
@@ -41,6 +49,8 @@ struct leme_binding {
   uint32_t fingers;
   enum leme_gesture_direction direction;
   enum leme_edge_side edge;
+  enum leme_edge_half half;
+  enum leme_binding_source source;
   enum leme_switch_kind switch_kind;
   bool switch_on;
   struct leme_command command;
@@ -69,6 +79,7 @@ bool leme_input_apply_keymap(struct leme_server *server,
 bool leme_input_cycle_keyboard_layout(struct leme_server *server);
 bool leme_input_select_keyboard_layout(struct leme_server *server,
                                        const char *label);
+void leme_input_apply_touch_config(struct leme_server *server);
 void leme_input_apply_pointer_config(struct leme_server *server,
                                      const struct leme_config *config);
 void leme_input_init(struct leme_server *server);

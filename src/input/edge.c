@@ -12,7 +12,6 @@
 #include <linux/input.h>
 #include <stdint.h>
 #include <stdlib.h>
-#include <sys/ioctl.h>
 #include <time.h>
 #include <unistd.h>
 #include <wayland-server-core.h>
@@ -78,7 +77,7 @@ static void leme_input_edge_detach(struct leme_edge_reader *reader) {
 static bool leme_input_edge_read(const struct leme_edge_reader *reader,
                                  uint32_t code, struct leme_edge_slots *out) {
   out->code = code;
-  return ioctl(reader->fd, EVIOCGMTSLOTS(sizeof(*out)), out) >= 0;
+  return leme_input_ioctl(reader->fd, EVIOCGMTSLOTS(sizeof(*out)), out);
 }
 
 static bool leme_input_edge_wanted(const struct leme_server *server) {
@@ -169,8 +168,8 @@ static void leme_input_edge_sync(struct leme_edge_reader *reader) {
       server->config->gestures.edges.step);
   if (before != LEME_EDGE_CLAIMED &&
       reader->tracker.state == LEME_EDGE_CLAIMED &&
-      server->gesture_route.pointer != NULL &&
-      &server->gesture_route.pointer->base == reader->device) {
+      server->gesture_route.device != NULL &&
+      server->gesture_route.device == reader->device) {
     leme_input_gesture_cancel(server);
   }
   if (steps == 0) {
@@ -183,8 +182,9 @@ static void leme_input_edge_sync(struct leme_edge_reader *reader) {
       steps > 0 ? (vertical ? LEME_GESTURE_DOWN : LEME_GESTURE_RIGHT)
                 : (vertical ? LEME_GESTURE_UP : LEME_GESTURE_LEFT);
   for (int fired = 0; fired < abs(steps); fired++) {
-    const struct leme_binding *binding = leme_input_gesture_binding(
-        server, LEME_BINDING_EDGE, 1, reader->modifiers, direction, side);
+    const struct leme_binding *binding =
+        leme_input_gesture_binding(server, LEME_SOURCE_PAD, LEME_BINDING_EDGE,
+                                   1, reader->modifiers, direction, side);
     if (binding == NULL) {
       return;
     }
@@ -258,13 +258,13 @@ leme_input_edge_reader_create(struct leme_server *server,
       bits[(ABS_CNT + LEME_EDGE_LONG_BITS - 1) / LEME_EDGE_LONG_BITS] = {0};
   struct input_absinfo slot = {0};
   const bool positions =
-      ioctl(reader->fd, EVIOCGBIT(EV_ABS, sizeof(bits)), bits) >= 0 &&
+      leme_input_ioctl(reader->fd, EVIOCGBIT(EV_ABS, sizeof(bits)), bits) &&
       (bits[ABS_MT_SLOT / LEME_EDGE_LONG_BITS] >>
            (ABS_MT_SLOT % LEME_EDGE_LONG_BITS) &
        1u) != 0 &&
-      ioctl(reader->fd, EVIOCGABS(ABS_MT_SLOT), &slot) >= 0 &&
-      ioctl(reader->fd, EVIOCGABS(ABS_MT_POSITION_X), &reader->x) >= 0 &&
-      ioctl(reader->fd, EVIOCGABS(ABS_MT_POSITION_Y), &reader->y) >= 0 &&
+      leme_input_ioctl(reader->fd, EVIOCGABS(ABS_MT_SLOT), &slot) &&
+      leme_input_ioctl(reader->fd, EVIOCGABS(ABS_MT_POSITION_X), &reader->x) &&
+      leme_input_ioctl(reader->fd, EVIOCGABS(ABS_MT_POSITION_Y), &reader->y) &&
       reader->x.resolution > 0 && reader->y.resolution > 0 &&
       reader->x.maximum > reader->x.minimum &&
       reader->y.maximum > reader->y.minimum && slot.maximum >= 0;

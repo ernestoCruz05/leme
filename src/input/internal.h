@@ -5,14 +5,6 @@ struct leme_server;
 struct wlr_device;
 struct wlr_input_device;
 struct wlr_keyboard;
-struct wlr_pointer_hold_begin_event;
-struct wlr_pointer_hold_end_event;
-struct wlr_pointer_pinch_begin_event;
-struct wlr_pointer_pinch_end_event;
-struct wlr_pointer_pinch_update_event;
-struct wlr_pointer_swipe_begin_event;
-struct wlr_pointer_swipe_end_event;
-struct wlr_pointer_swipe_update_event;
 
 #include "input/input.h"
 #include "public/model.h"
@@ -94,8 +86,20 @@ void leme_input_pointer_add(struct leme_server *server,
                             struct wlr_input_device *device);
 void leme_input_pointer_events_init(struct leme_server *server);
 void leme_input_pointers_finish(struct leme_server *server);
+void leme_input_touch_add(struct leme_server *server,
+                          struct wlr_input_device *device);
+void leme_input_touch_events_init(struct leme_server *server);
+void leme_input_touches_finish(struct leme_server *server);
+bool leme_input_touch_present(const struct leme_server *server);
+bool leme_input_touch_take_pointer(struct leme_server *server,
+                                   struct wlr_surface *origin, uint32_t serial);
+void leme_input_touch_drop_pointer(struct leme_server *server);
+struct leme_render_hit;
+void leme_input_focus_hit(struct leme_server *server,
+                          const struct leme_render_hit *hit);
 const struct wlr_device *
 leme_input_session_device(const struct leme_server *server, dev_t dev);
+bool leme_input_ioctl(int fd, unsigned long request, void *arg);
 void leme_input_switch_add(struct leme_server *server,
                            struct wlr_input_device *device);
 void leme_input_switches_finish(struct leme_server *server);
@@ -110,6 +114,25 @@ enum libinput_config_status
 leme_input_apply_pointer_setting(struct leme_server *server,
                                  struct leme_public_id id,
                                  const struct leme_input_setting_val *val);
+bool leme_input_gesture_natural_scroll(struct leme_server *server,
+                                       struct wlr_input_device *device);
+
+struct leme_gesture_event {
+  struct wlr_input_device *device;
+  uint32_t time_msec;
+  uint32_t fingers;
+  double dx;
+  double dy;
+  double scale;
+  double rotation;
+  bool cancelled;
+  bool direct;
+  double extent_x;
+  double extent_y;
+  enum leme_edge_side screen_edge;
+  enum leme_edge_half screen_half;
+};
+
 enum leme_workspace_swipe {
   LEME_WORKSPACE_SWIPE_IGNORED,
   LEME_WORKSPACE_SWIPE_PENDING,
@@ -117,45 +140,40 @@ enum leme_workspace_swipe {
   LEME_WORKSPACE_SWIPE_DECLINED,
 };
 
-enum leme_workspace_swipe leme_input_workspace_swipe_begin(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_begin_event *event);
-enum leme_workspace_swipe leme_input_workspace_swipe_update(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_update_event *event);
-void leme_input_workspace_swipe_end(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_end_event *event);
-void leme_input_gesture_swipe_begin(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_begin_event *event);
-void leme_input_gesture_swipe_update(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_update_event *event);
-void leme_input_gesture_swipe_end(
-    struct leme_server *server,
-    const struct wlr_pointer_swipe_end_event *event);
-void leme_input_gesture_pinch_begin(
-    struct leme_server *server,
-    const struct wlr_pointer_pinch_begin_event *event);
-void leme_input_gesture_pinch_update(
-    struct leme_server *server,
-    const struct wlr_pointer_pinch_update_event *event);
-void leme_input_gesture_pinch_end(
-    struct leme_server *server,
-    const struct wlr_pointer_pinch_end_event *event);
-void leme_input_gesture_hold_begin(
-    struct leme_server *server,
-    const struct wlr_pointer_hold_begin_event *event);
-void leme_input_gesture_hold_end(
-    struct leme_server *server, const struct wlr_pointer_hold_end_event *event);
+enum leme_workspace_swipe
+leme_input_workspace_swipe_begin(struct leme_server *server,
+                                 const struct leme_gesture_event *event);
+enum leme_workspace_swipe
+leme_input_workspace_swipe_update(struct leme_server *server,
+                                  const struct leme_gesture_event *event);
+void leme_input_workspace_swipe_end(struct leme_server *server,
+                                    const struct leme_gesture_event *event);
+void leme_input_gesture_swipe_begin(struct leme_server *server,
+                                    const struct leme_gesture_event *event);
+void leme_input_gesture_swipe_update(struct leme_server *server,
+                                     const struct leme_gesture_event *event);
+void leme_input_gesture_swipe_end(struct leme_server *server,
+                                  const struct leme_gesture_event *event);
+void leme_input_gesture_pinch_begin(struct leme_server *server,
+                                    const struct leme_gesture_event *event);
+void leme_input_gesture_pinch_update(struct leme_server *server,
+                                     const struct leme_gesture_event *event);
+void leme_input_gesture_pinch_end(struct leme_server *server,
+                                  const struct leme_gesture_event *event);
+void leme_input_gesture_hold_begin(struct leme_server *server,
+                                   const struct leme_gesture_event *event);
+void leme_input_gesture_hold_end(struct leme_server *server,
+                                 const struct leme_gesture_event *event);
 const struct leme_binding *leme_input_gesture_binding(
-    const struct leme_server *server, enum leme_binding_trigger trigger,
-    uint32_t fingers, uint32_t modifiers, enum leme_gesture_direction direction,
-    enum leme_edge_side edge);
+    const struct leme_server *server, enum leme_binding_source source,
+    enum leme_binding_trigger trigger, uint32_t fingers, uint32_t modifiers,
+    enum leme_gesture_direction direction, enum leme_edge_side edge);
 void leme_input_gesture_run(struct leme_server *server,
                             const struct leme_binding *binding);
+uint32_t leme_input_gesture_touch_fingers(const struct leme_server *server);
+uint32_t leme_input_gesture_screen_edges(const struct leme_server *server);
 void leme_input_cursor_hide(struct leme_server *server);
+void leme_input_cursor_touch(struct leme_server *server);
 void leme_input_cursor_activity(struct leme_server *server, uint32_t time_msec);
 bool leme_input_pass_press(struct leme_server *server,
                            struct wlr_keyboard *keyboard, const char *pattern,

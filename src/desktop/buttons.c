@@ -231,8 +231,7 @@ static bool leme_desk_buttons_visible(struct leme_server *server,
   int x = 0;
   int y = 0;
   return output != NULL && output->wlr_output != NULL &&
-         output->wlr_output->enabled && !output->tags.focused_is_candidate &&
-         output->tags.focused_id == tag->id && tree != NULL &&
+         output->wlr_output->enabled && leme_tag_drawn(tag) && tree != NULL &&
          wlr_scene_node_coords(&tree->node, &x, &y);
 }
 

@@ -72,7 +72,7 @@ static enum leme_public_status tag_value(struct leme_public_builder *b,
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("name"), name) !=
           LEME_PUBLIC_OK ||
       leme_public_put_bool(b, record, LEME_PUBLIC_TEXT("active"),
-                           output->tags.focused_id == number) !=
+                           leme_tags_ring_focus(&output->tags) == number) !=
           LEME_PUBLIC_OK ||
       leme_public_put_bool(b, record, LEME_PUBLIC_TEXT("pinned"),
                            number <= output->tags.initial_tags) !=

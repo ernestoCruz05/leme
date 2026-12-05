@@ -1,6 +1,7 @@
 #include "input/swipe_tracker.h"
 
 #include <float.h>
+#include <limits.h>
 #include <math.h>
 #include <stddef.h>
 
@@ -182,4 +183,48 @@ double leme_swipe_target(double projected_position, double center,
     return center - 1.0;
   }
   return center;
+}
+
+int leme_swipe_steps(double *dx, double *dy, double distance, bool *vertical) {
+  if (!(distance > 0.0)) {
+    return 0;
+  }
+  const bool tall = fabs(*dy) >= fabs(*dx);
+  double *along = tall ? dy : dx;
+  double *across = tall ? dx : dy;
+  const double steps = trunc(*along / distance);
+
+  if (!(fabs(steps) >= 1.0 && fabs(steps) <= INT_MAX)) {
+    return 0;
+  }
+  *along -= steps * distance;
+  *across = 0.0;
+  *vertical = tall;
+  return (int)steps;
+}
+
+bool leme_swipe_commits(const struct leme_swipe_tracker *tracker,
+                        double progress, double threshold, uint32_t now_msec) {
+  return leme_swipe_target(
+             leme_swipe_tracker_projected_position(tracker, progress, now_msec),
+             0.0, threshold) > 0.0;
+}
+
+int leme_scroll_steps(double *travel, double amount, double step) {
+  if (!(step > 0.0) || amount == 0.0 || !isfinite(amount)) {
+    *travel = 0.0;
+    return 0;
+  }
+  if ((amount > 0.0) != (*travel > 0.0)) {
+    *travel = 0.0;
+  }
+  *travel += amount;
+  const double steps = trunc(*travel / step);
+
+  if (!(fabs(steps) <= INT_MAX)) {
+    *travel = 0.0;
+    return 0;
+  }
+  *travel -= steps * step;
+  return (int)steps;
 }

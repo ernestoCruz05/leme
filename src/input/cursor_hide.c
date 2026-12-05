@@ -25,6 +25,12 @@ void leme_input_cursor_hide(struct leme_server *server) {
   wlr_seat_pointer_notify_clear_focus(server->seat);
 }
 
+void leme_input_cursor_touch(struct leme_server *server) {
+  server->cursor_touch = true;
+  server->cursor_hidden = false;
+  wlr_cursor_unset_image(server->cursor);
+}
+
 static int leme_input_cursor_handle_hide_timer(void *data) {
   struct leme_server *server = data;
 
@@ -47,10 +53,11 @@ void leme_input_cursor_activity(struct leme_server *server,
   if (server->cursor_hide_timer != NULL) {
     wl_event_source_timer_update(server->cursor_hide_timer, hide_after);
   }
-  if (!server->cursor_hidden) {
+  if (!server->cursor_hidden && !server->cursor_touch) {
     return;
   }
   server->cursor_hidden = false;
+  server->cursor_touch = false;
   if (leme_input_pointer_grab_active(server)) {
     return;
   }

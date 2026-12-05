@@ -21,6 +21,7 @@ struct leme_desk_owner {
   bool (*key)(struct leme_server *server, xkb_keysym_t keysym,
               uint32_t modifiers, const char *utf8, size_t length);
   void (*cancel)(struct leme_server *server);
+  void (*abandon)(struct leme_server *server);
 };
 
 struct leme_desk_owner_state {
@@ -42,6 +43,7 @@ void leme_desk_owner_handoff(struct leme_server *server,
                              uint32_t button);
 bool leme_desk_owner_modal(const struct leme_server *server);
 void leme_desk_owner_cancel(struct leme_server *server);
+void leme_desk_owner_abandon(struct leme_server *server);
 bool leme_desk_owner_handle_motion(struct leme_server *server);
 bool leme_desk_owner_handle_button(
     struct leme_server *server, const struct wlr_pointer_button_event *event);

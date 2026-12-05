@@ -44,6 +44,7 @@ enum leme_option_effect {
   LEME_OPTION_EFFECT_SWIPE,
   LEME_OPTION_EFFECT_FINGERS,
   LEME_OPTION_EFFECT_CURSOR,
+  LEME_OPTION_EFFECT_TOUCH,
 };
 
 union leme_option_value {

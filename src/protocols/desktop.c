@@ -354,6 +354,14 @@ static void leme_desktop_cursor_owner_set(struct leme_desktop *desktop,
   }
 }
 
+static void leme_desktop_cursor_image(struct leme_server *server,
+                                      struct wlr_xcursor_manager *manager,
+                                      const char *name) {
+  if (!server->cursor_touch) {
+    wlr_cursor_set_xcursor(server->cursor, manager, name);
+  }
+}
+
 static void leme_desktop_handle_cursor_shape(struct wl_listener *listener,
                                              void *data) {
   struct leme_desktop *desktop =
@@ -378,7 +386,7 @@ static void leme_desktop_handle_cursor_shape(struct wl_listener *listener,
                                       desktop->cursor_scale) == NULL) {
     return;
   }
-  wlr_cursor_set_xcursor(server->cursor, desktop->xcursor, name);
+  leme_desktop_cursor_image(server, desktop->xcursor, name);
   desktop->cursor_name = name;
   desktop->cursor_themed = true;
   leme_desktop_cursor_owner_set(desktop, event->seat_client);
@@ -432,7 +440,7 @@ bool leme_desktop_cursor_override(struct leme_server *server,
   free(desktop->cursor_override_name);
   desktop->cursor_override_name = copy;
   desktop->cursor_overridden = true;
-  wlr_cursor_set_xcursor(server->cursor, desktop->xcursor, name);
+  leme_desktop_cursor_image(server, desktop->xcursor, name);
   return true;
 }
 
@@ -452,7 +460,7 @@ void leme_desktop_cursor_restore(struct leme_server *server) {
                                       desktop->cursor_scale) != NULL) {
     name = desktop->cursor_name;
   }
-  wlr_cursor_set_xcursor(server->cursor, desktop->xcursor, name);
+  leme_desktop_cursor_image(server, desktop->xcursor, name);
 }
 
 static bool leme_desktop_load_cursor_scales(struct leme_server *server) {
@@ -504,12 +512,11 @@ void leme_desktop_output_changed(struct leme_server *server) {
                                                         scale) == NULL) {
       name = "left_ptr";
     }
-    wlr_cursor_set_xcursor(server->cursor, desktop->xcursor, name);
+    leme_desktop_cursor_image(server, desktop->xcursor, name);
   } else if (desktop->cursor_themed && desktop->cursor_name != NULL &&
              wlr_xcursor_manager_get_xcursor(
                  desktop->xcursor, desktop->cursor_name, scale) != NULL) {
-    wlr_cursor_set_xcursor(server->cursor, desktop->xcursor,
-                           desktop->cursor_name);
+    leme_desktop_cursor_image(server, desktop->xcursor, desktop->cursor_name);
   }
 }
 
@@ -580,8 +587,7 @@ bool leme_desktop_init(struct leme_server *server) {
   desktop->cursor_name = "left_ptr";
   desktop->cursor_scale = 1.0f;
   desktop->cursor_themed = true;
-  wlr_cursor_set_xcursor(server->cursor, desktop->xcursor,
-                         desktop->cursor_name);
+  leme_desktop_cursor_image(server, desktop->xcursor, desktop->cursor_name);
   leme_xwayland_set_root_cursor(server, desktop->xcursor, desktop->cursor_name,
                                 desktop->cursor_scale);
   return true;
@@ -621,7 +627,7 @@ void leme_desktop_commit_cursor_config(
   desktop->xcursor = replacement;
   (void)leme_desktop_load_cursor_scales(server);
   if (desktop->cursor_themed && desktop->cursor_name != NULL) {
-    wlr_cursor_set_xcursor(server->cursor, replacement, desktop->cursor_name);
+    leme_desktop_cursor_image(server, replacement, desktop->cursor_name);
   }
   leme_xwayland_set_root_cursor(server, replacement, desktop->cursor_name,
                                 desktop->cursor_scale);

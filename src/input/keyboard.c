@@ -1,3 +1,4 @@
+#include "input/ime.h"
 #include "input/input.h"
 #include "ipc/ipc.h"
 #include "input/internal.h"
@@ -414,9 +415,11 @@ static void leme_input_handle_modifiers(struct wl_listener *listener,
   (void)data;
   leme_session_notify_activity(keyboard->server);
   leme_input_follow_keyboard_layout(keyboard);
-  wlr_seat_set_keyboard(keyboard->server->seat, keyboard->keyboard);
-  wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
-                                     &keyboard->keyboard->modifiers);
+  if (!leme_ime_handle_modifiers(keyboard->server, keyboard->keyboard)) {
+    wlr_seat_set_keyboard(keyboard->server->seat, keyboard->keyboard);
+    wlr_seat_keyboard_notify_modifiers(keyboard->server->seat,
+                                       &keyboard->keyboard->modifiers);
+  }
   leme_input_pointer_grab_modifiers_changed(keyboard->server);
   leme_desk_buttons_refresh(keyboard->server);
   leme_public_server_invalidate(keyboard->server);
@@ -711,9 +714,11 @@ static void leme_input_handle_key(struct wl_listener *listener, void *data) {
         keyboard->server->config->cursor.hide_when_typing) {
       leme_input_cursor_hide(keyboard->server);
     }
-    wlr_seat_set_keyboard(keyboard->server->seat, keyboard->keyboard);
-    wlr_seat_keyboard_notify_key(keyboard->server->seat, event->time_msec,
-                                 event->keycode, event->state);
+    if (!leme_ime_handle_key(keyboard->server, keyboard->keyboard, event)) {
+      wlr_seat_set_keyboard(keyboard->server->seat, keyboard->keyboard);
+      wlr_seat_keyboard_notify_key(keyboard->server->seat, event->time_msec,
+                                   event->keycode, event->state);
+    }
   }
 }
 

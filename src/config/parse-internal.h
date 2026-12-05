@@ -71,6 +71,9 @@ bool leme_config_parse_pointer(struct leme_config *config,
                                const struct leme_scfg_directive *directive,
                                const char *path, char **error,
                                bool *have_global);
+bool leme_config_parse_touch(struct leme_config *config,
+                             const struct leme_scfg_directive *directive,
+                             const char *path, char **error, bool *have_global);
 bool leme_config_parse_keyboard(struct leme_config *config,
                                 const struct leme_scfg_directive *directive,
                                 const char *path, char **error);

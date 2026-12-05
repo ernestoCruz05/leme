@@ -25,8 +25,7 @@ LEME_STYLE_PROPERTY(SHADOW, "shadow", BOOLEAN, 0, 0)
 LEME_STYLE_PROPERTY(ICON, "icon", PATH, 1, 4095)
 LEME_STYLE_PROPERTY(THEME, "theme", TEXT, 1, 127)
 
-LEME_STYLE_ELEMENT(TITLEBAR, "titlebar", NONE, NONE,
-                   S(INACTIVE),
+LEME_STYLE_ELEMENT(TITLEBAR, "titlebar", NONE, NONE, S(INACTIVE),
                    P(BACKGROUND) | P(COLOR) | P(FONT) | P(HEIGHT) | P(ALIGN) |
                        P(LAYOUT))
 LEME_STYLE_ELEMENT(BUTTON, "button", NONE, TITLEBAR,
@@ -35,25 +34,23 @@ LEME_STYLE_ELEMENT(BUTTON, "button", NONE, TITLEBAR,
                        P(OPACITY) | P(ICON))
 LEME_STYLE_ELEMENT(MINIMIZE, "minimize", BUTTON, TITLEBAR,
                    S(INACTIVE) | S(HOVER) | S(PRESSED) | S(DISABLED),
-                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) |
-                       P(OPACITY) | P(ICON))
+                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) | P(OPACITY) |
+                       P(ICON))
 LEME_STYLE_ELEMENT(MAXIMIZE, "maximize", BUTTON, TITLEBAR,
                    S(INACTIVE) | S(MAXIMIZED) | S(HOVER) | S(PRESSED) |
                        S(DISABLED),
-                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) |
-                       P(OPACITY) | P(ICON))
+                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) | P(OPACITY) |
+                       P(ICON))
 LEME_STYLE_ELEMENT(CLOSE, "close", BUTTON, TITLEBAR,
                    S(INACTIVE) | S(HOVER) | S(PRESSED) | S(DISABLED),
-                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) |
-                       P(OPACITY) | P(ICON))
+                   P(BACKGROUND) | P(COLOR) | P(RADIUS) | P(SIZE) | P(OPACITY) |
+                       P(ICON))
 LEME_STYLE_ELEMENT(MENU, "menu", NONE, NONE, 0,
                    P(BACKGROUND) | P(COLOR) | P(FONT) | P(RADIUS) |
                        P(BORDER_COLOR))
-LEME_STYLE_ELEMENT(MENU_ITEM, "menu_item", NONE, MENU,
-                   S(HOVER) | S(DISABLED),
+LEME_STYLE_ELEMENT(MENU_ITEM, "menu_item", NONE, MENU, S(HOVER) | S(DISABLED),
                    P(BACKGROUND) | P(COLOR) | P(BORDER_COLOR))
-LEME_STYLE_ELEMENT(MENU_SEPARATOR, "menu_separator", NONE, MENU, 0,
-                   P(COLOR))
+LEME_STYLE_ELEMENT(MENU_SEPARATOR, "menu_separator", NONE, MENU, 0, P(COLOR))
 LEME_STYLE_ELEMENT(PROMPT, "prompt", NONE, NONE, 0,
                    P(BACKGROUND) | P(COLOR) | P(FONT) | P(RADIUS) |
                        P(BORDER_COLOR))

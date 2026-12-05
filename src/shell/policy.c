@@ -4,6 +4,7 @@
 #include "core/server.h"
 #include "output/output.h"
 #include "shell/rules.h"
+#include "shell/special.h"
 #include "shell/view.h"
 #include "workspace/tag.h"
 
@@ -64,9 +65,14 @@ void leme_view_policy_apply_rules(struct leme_server *server,
     }
   }
   if (!parent_destination && (rules->fields & LEME_WINDOW_RULE_TAG) != 0 &&
-      destination->tags != NULL && rules->tag_id >= 1 &&
-      rules->tag_id <= destination->tags->max_tags) {
+      destination->tags != NULL &&
+      leme_tags_id_valid(destination->tags, rules->tag_id)) {
+    struct leme_output *home = leme_special_home(server, rules->tag_id);
+
     destination->tag_id = rules->tag_id;
+    if (home != NULL) {
+      destination->tags = leme_output_tags(home);
+    }
   }
   if ((rules->fields & LEME_WINDOW_RULE_FLOATING) != 0 && floating != NULL) {
     *floating = rules->floating;

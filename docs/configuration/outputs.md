@@ -45,6 +45,40 @@ windows cannot be reached there. Output-management tools such as `wlr-randr`
 or `kanshi` can change outputs until the next `reload_config`, and they are not
 shifted.
 
+## Automatic rotation
+
+`auto_rotate true` turns an output with the accelerometer of a tablet or
+convertible. `transform` is the orientation until the sensor is read.
+
+```scfg
+output "DSI-1" {
+    transform 270
+    auto_rotate true
+}
+```
+
+| Key | Values | Default | Effect |
+| --- | --- | --- | --- |
+| `auto_rotate` | `true`, `false` | `false` | follow the accelerometer |
+| `rotate_delay` | `0` to `5000` ms | `500` | how long a new orientation has to hold before the screen turns |
+| `rotate_allow` | one to four of `normal`, `90`, `180`, `270` | all four | the orientations it may pick |
+| `rotate_mount` | `normal`, `90`, `180`, `270`, `flipped`, `flipped-90`, `flipped-180`, `flipped-270` | `normal` | how the sensor sits in the device, for a screen that turns the wrong way |
+
+[`rotation_lock`](../reference/commands.md#outputs) stops the screen from
+turning, and so does changing the transform by hand. A turn applies the output
+configuration again, so changes made by output-management tools are lost.
+
+Without setup Leme reads the sensor twice a second. The udev rule in
+`session/` lets the `input` group wait for it to move instead:
+
+```sh
+sudo install -m644 session/70-leme-accelerometer.rules /etc/udev/rules.d/
+sudo udevadm control --reload
+sudo udevadm trigger -s iio
+```
+
+Restart Leme afterwards.
+
 ## Behavior across outputs
 
 An `output` block without a name sets how focus and windows move between
