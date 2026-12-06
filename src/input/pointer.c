@@ -69,6 +69,9 @@ void leme_input_process_motion(struct leme_server *server, uint32_t time_msec,
     *hit = (struct leme_render_hit){0};
     return;
   }
+  if (!server->cursor_touch) {
+    leme_zoom_follow(server, server->cursor->x, server->cursor->y);
+  }
   if (leme_desk_owner_handle_motion(server)) {
     *hit = (struct leme_render_hit){0};
     leme_input_pointer_resize_hover(server, hit);

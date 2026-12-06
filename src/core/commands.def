@@ -75,6 +75,7 @@ LEME_COMMAND(GRID_SELECT, "grid_select", "left|right|up|down [extend]",
              GRID_ONLY, ARG_DIRECTION ARG_KEYWORD("extend", extend))
 LEME_COMMAND(GESTURE_MOVE, "gesture_move", NULL, GESTURE_ONLY, )
 LEME_COMMAND(GESTURE_RESIZE, "gesture_resize", NULL, GESTURE_ONLY, )
+LEME_COMMAND(GESTURE_ZOOM, "gesture_zoom", NULL, GESTURE_ONLY, )
 LEME_COMMAND(OUTPUT_ENABLE, "output_enable", "NAME", LOCKED_ALLOWED,
              ARG_NAME(false))
 LEME_COMMAND(OUTPUT_DISABLE, "output_disable", "NAME", LOCKED_ALLOWED,
@@ -98,3 +99,4 @@ LEME_COMMAND(OVERVIEW, "overview", "left|right|up|down|lift|accept|cancel",
              LOCKED_REFUSED, ARG_CHOICE(leme_command_overview, overview))
 LEME_COMMAND(OVERVIEW_SELECT, "overview_select", "ID", LOCKED_REFUSED, ARG_TAG)
 LEME_COMMAND(OVERVIEW_SWAP, "overview_swap", "ID", LOCKED_REFUSED, ARG_TAG)
+LEME_COMMAND(ZOOM, "zoom", "FACTOR|+STEP|-STEP", LOCKED_REFUSED, ARG_ZOOM)

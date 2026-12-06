@@ -77,6 +77,7 @@ enum leme_gesture_route {
   LEME_GESTURE_ROUTE_BINDING,
   LEME_GESTURE_ROUTE_SCRUB,
   LEME_GESTURE_ROUTE_GRAB,
+  LEME_GESTURE_ROUTE_ZOOM,
 };
 
 struct leme_gesture_state {
@@ -100,6 +101,11 @@ struct leme_gesture_state {
   struct leme_swipe_tracker tracker;
   const struct leme_binding *binding;
   struct wlr_input_device *device;
+  struct leme_output *zoom_output;
+  double zoom_start;
+  double zoom_content_x;
+  double zoom_content_y;
+  bool zoom_overview;
 };
 struct wlr_alpha_modifier_v1;
 struct wlr_compositor;

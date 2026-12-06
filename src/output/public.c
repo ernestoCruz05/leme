@@ -7,6 +7,7 @@
 #include "shell/view.h"
 #include "workspace/public.h"
 
+#include <math.h>
 #include <stdalign.h>
 #include <stdlib.h>
 
@@ -260,7 +261,7 @@ static enum leme_public_status output_value(struct leme_public_builder *b,
            : leme_public_ref_value(b, server->public_model, LEME_PUBLIC_TAG,
                                    output->public_id, active, &tag)) !=
           LEME_PUBLIC_OK ||
-      leme_public_object(b, 19, &record) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 20, &record) != LEME_PUBLIC_OK ||
       leme_public_id_value(b, server->public_model, LEME_PUBLIC_OUTPUT,
                            output->public_id, 0, &id) != LEME_PUBLIC_OK ||
       mode_value(b, mode, false, &current) != LEME_PUBLIC_OK ||
@@ -295,6 +296,9 @@ static enum leme_public_status output_value(struct leme_public_builder *b,
                              usable) != LEME_PUBLIC_OK ||
       leme_public_put_number(b, record, LEME_PUBLIC_TEXT("scale"),
                              (double)device->scale) != LEME_PUBLIC_OK ||
+      leme_public_put_number(b, record, LEME_PUBLIC_TEXT("zoom"),
+                             fmax(output->zoom.target, LEME_ZOOM_MIN)) !=
+          LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("transform"),
                            transform) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, record, LEME_PUBLIC_TEXT("current_mode"),

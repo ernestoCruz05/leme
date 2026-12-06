@@ -489,6 +489,10 @@ static void leme_input_pointer_grab_motion(
   (void)time_msec;
   (void)sx;
   (void)sy;
+  if (!grab->server->cursor_touch) {
+    leme_zoom_follow(grab->server, grab->server->cursor->x,
+                     grab->server->cursor->y);
+  }
   if (grab->mode == LEME_POINTER_GRAB_CONTAINER_DETACH &&
       !leme_input_pointer_detach_motion(grab)) {
     return;

@@ -376,6 +376,7 @@ static void leme_input_touch_gesture_take(struct leme_touch_state *state,
   leme_input_touch_disown(state);
   leme_input_cursor_hide(server);
   if (server->cursor_hidden) {
+    leme_zoom_to_layout(server, &x, &y);
     wlr_cursor_warp(server->cursor, NULL, x, y);
   }
 }
@@ -399,6 +400,8 @@ leme_input_touch_gesture_step(struct leme_touch_state *state,
       .extent_y = fmax(1.0, box.height),
       .screen_edge = screen ? step->edge : LEME_EDGE_NONE,
       .screen_half = step->half,
+      .x = step->x,
+      .y = step->y,
   };
 
   switch (step->phase) {
@@ -522,17 +525,19 @@ static void leme_input_touch_handle_down(struct wl_listener *listener,
   }
   leme_session_notify_activity(server);
   wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base,
-                                       event->x, event->y, &lx, &ly);
+                                       event->x, event->y, &state->x,
+                                       &state->y);
+  lx = state->x;
+  ly = state->y;
+  leme_zoom_to_layout(server, &lx, &ly);
   *point = (struct leme_touch_point){.id = event->touch_id,
                                      .down = true,
                                      .msec = event->time_msec,
                                      .x = lx,
                                      .y = ly,
-                                     .start_x = lx,
-                                     .start_y = ly};
+                                     .start_x = state->x,
+                                     .start_y = state->y};
   state->msec = event->time_msec;
-  state->x = lx;
-  state->y = ly;
   output = leme_output_at(server, lx, ly);
   if (output != NULL && !leme_session_locked(server)) {
     leme_output_set_focused(server, output, false);
@@ -541,12 +546,12 @@ static void leme_input_touch_handle_down(struct wl_listener *listener,
       leme_input_touch_gesture_config(state);
   const struct leme_touch_gesture_step step = leme_touch_gesture_down(
       &state->gesture, &config,
-      &(struct leme_touch_sample){.id = point->id,
-                                  .x = lx,
-                                  .y = ly,
-                                  .msec = point->msec,
-                                  .output =
-                                      leme_input_touch_box(server, lx, ly)});
+      &(struct leme_touch_sample){
+          .id = point->id,
+          .x = state->x,
+          .y = state->y,
+          .msec = point->msec,
+          .output = leme_input_touch_box(server, state->x, state->y)});
   if (leme_touch_gesture_claimed(&state->gesture)) {
     leme_input_touch_gesture_step(state, &step, false);
     if (state->tick != NULL) {
@@ -593,16 +598,17 @@ static void leme_input_touch_handle_motion(struct wl_listener *listener,
   }
   leme_session_notify_activity(server);
   wlr_cursor_absolute_to_layout_coords(server->cursor, &event->touch->base,
-                                       event->x, event->y, &point->x,
-                                       &point->y);
+                                       event->x, event->y, &state->x,
+                                       &state->y);
+  point->x = state->x;
+  point->y = state->y;
+  leme_zoom_to_layout(server, &point->x, &point->y);
   point->msec = event->time_msec;
   state->msec = point->msec;
-  state->x = point->x;
-  state->y = point->y;
   leme_touch_gesture_motion(
       &state->gesture,
       &(struct leme_touch_sample){
-          .id = point->id, .x = point->x, .y = point->y, .msec = point->msec});
+          .id = point->id, .x = state->x, .y = state->y, .msec = point->msec});
   if (point->owner == LEME_TOUCH_CLIENT &&
       leme_input_touch_dragging(server, point)) {
     leme_input_touch_drag_motion(server, point);
@@ -614,7 +620,7 @@ static void leme_input_touch_handle_motion(struct wl_listener *listener,
     leme_input_pointer_warp(server, NULL, point->msec, point->x, point->y);
     wlr_seat_pointer_notify_frame(server->seat);
     if (state->long_press != NULL &&
-        hypot(point->x - point->start_x, point->y - point->start_y) >=
+        hypot(state->x - point->start_x, state->y - point->start_y) >=
             leme_input_touch_pixels(
                 server, point->start_x, point->start_y,
                 server->config->gestures.touch.start_distance)) {

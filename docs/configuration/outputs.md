@@ -79,6 +79,28 @@ sudo udevadm trigger -s iio
 
 Restart Leme afterwards.
 
+## Zoom
+
+`zoom` magnifies an output and leaves its bars at their size. The view stays
+centered on the pointer, and focusing a window from the keyboard moves the
+pointer to it.
+
+```scfg
+binds "common" {
+    SUPER+scroll:up    zoom +0.25
+    SUPER+scroll:down  zoom -0.25
+    SUPER+0            zoom 1
+    pinch:4            gesture_zoom
+}
+```
+
+`gesture_zoom` follows your fingers: spread them to zoom, move them to pan, and
+pinch in past `1` to open the [tag overview](tags.md#overview).
+
+The factor goes from `1` to `20`. It needs a build with
+[`-Deffects=true`](appearance.md#effects), and
+[`animation { zoom { } }`](animation.md) makes the steps glide.
+
 ## Behavior across outputs
 
 An `output` block without a name sets how focus and windows move between

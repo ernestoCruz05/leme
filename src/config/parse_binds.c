@@ -205,7 +205,8 @@ static bool leme_config_parse_trigger(const char *text,
             binding->direction != LEME_GESTURE_BEGIN;
     break;
   case LEME_BINDING_PINCH:
-    valid = valid && (binding->direction == LEME_GESTURE_IN ||
+    valid = valid && (binding->direction == LEME_GESTURE_NONE ||
+                      binding->direction == LEME_GESTURE_IN ||
                       binding->direction == LEME_GESTURE_OUT);
     break;
   case LEME_BINDING_HOLD:
@@ -582,20 +583,23 @@ bool leme_config_parse_bind_block(struct leme_config *config,
         leme_command_spec(binding->command.type);
     const bool gesture_command =
         (spec->flags & LEME_COMMAND_FLAG_GESTURE_ONLY) != 0;
-    const bool free_swipe = binding->trigger == LEME_BINDING_SWIPE &&
-                            binding->direction == LEME_GESTURE_NONE;
-    if (gesture_command != free_swipe) {
+    const bool pinch = binding->trigger == LEME_BINDING_PINCH;
+    const bool zoom = binding->command.type == LEME_COMMAND_GESTURE_ZOOM;
+    const bool free_gesture =
+        (pinch || binding->trigger == LEME_BINDING_SWIPE) &&
+        binding->direction == LEME_GESTURE_NONE;
+    if (gesture_command != free_gesture || (gesture_command && zoom != pinch)) {
       leme_command_finish(&binding->command);
       const bool kept =
           gesture_command
               ? leme_config_reject(
                     config, entry, binding->repeat ? 1 : 0,
-                    "%s only works on a swipe binding without a direction",
-                    spec->name)
-              : leme_config_reject(config, entry, -1,
-                                   "%s needs gesture_move or gesture_resize; "
-                                   "other commands need a direction",
-                                   entry->name);
+                    "%s only works on a %s binding without a direction",
+                    spec->name, zoom ? "pinch" : "swipe")
+              : leme_config_reject(
+                    config, entry, -1,
+                    "%s needs %s; other commands need a direction", entry->name,
+                    pinch ? "gesture_zoom" : "gesture_move or gesture_resize");
       if (!kept) {
         free(binding_directives);
         return false;

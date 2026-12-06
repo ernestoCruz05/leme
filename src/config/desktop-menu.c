@@ -196,7 +196,8 @@ static bool leme_config_desktop_menu_row(struct leme_config *config,
   if ((leme_command_spec(entry->command.type)->flags &
        LEME_COMMAND_FLAG_GESTURE_ONLY) != 0) {
     *fatal = !leme_config_reject(
-        config, row, 1, "%s only works on a swipe binding", row->params[1]);
+        config, row, 1, "%s only works on a %s binding", row->params[1],
+        entry->command.type == LEME_COMMAND_GESTURE_ZOOM ? "pinch" : "swipe");
     leme_config_finish_command(&entry->command);
     return false;
   }

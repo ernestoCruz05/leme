@@ -152,6 +152,7 @@ binds "common" {
 | `swipe:F:DIR` | 3 to 5 | `up`, `down`, `left`, `right` |
 | `swipe:F` | 3 to 5 | none, only with `gesture_move` or `gesture_resize` |
 | `pinch:F:DIR` | 2 to 5 | `in`, `out` |
+| `pinch:F` | 2 to 5 | none, only with `gesture_zoom` |
 | `hold:F` | 1 to 5 | none |
 | `hold:F:begin` | 1 to 5 | none |
 | `edge:SIDE:DIR` | 1 | `up`, `down` on the `left` and `right` edges; `left`, `right` on the `top` and `bottom` edges |
@@ -165,6 +166,7 @@ swipe or pinch. Directions follow your fingers, whatever `natural_scroll`
 says.
 [`gesture_move` and `gesture_resize`](../reference/commands.md#gestures) move
 or resize the window under the pointer with your fingers, like a SUPER-drag.
+[`gesture_zoom`](outputs.md#zoom) zooms with a pinch.
 
 `repeat` on a swipe with a direction runs the command again each time your
 fingers cover the swipe distance. A swipe or pinch bound to `toggle_overview`,

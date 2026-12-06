@@ -10,6 +10,9 @@
 - Rounded corners and blur only render with the GLES2 and pixman renderers,
   not with `WLR_RENDERER=vulkan`.
 - No terminal swallowing.
+- [Zoom](../configuration/outputs.md#zoom) needs a build with
+  `-Deffects=true`. The pointer keeps its size. Screenshots and screen shares
+  taken while zoomed include the pointer.
 - Multi-monitor support still needs testing on more hardware.
 - A disabled output stays off when the last other monitor is unplugged.
 - [Automatic rotation](../configuration/outputs.md#automatic-rotation) uses one

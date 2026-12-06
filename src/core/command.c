@@ -27,6 +27,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <wlr/backend/session.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/util/log.h>
 
 #include "config/internal.h"
@@ -548,6 +549,10 @@ bool leme_command_execute(struct leme_server *server,
             "leme: gesture_move and gesture_resize only run from a swipe "
             "binding");
     return false;
+  case LEME_COMMAND_GESTURE_ZOOM:
+    wlr_log(WLR_ERROR, "%s",
+            "leme: gesture_zoom only runs from a pinch binding");
+    return false;
   case LEME_COMMAND_PASS:
     wlr_log(WLR_ERROR, "%s", "leme: pass only runs from a key binding");
     return false;
@@ -592,6 +597,13 @@ bool leme_command_execute(struct leme_server *server,
     return leme_scratchpad_toggle_unnamed(server, leme_output_focused(server));
   case LEME_COMMAND_SCRATCHPAD_RETRIEVE:
     return leme_scratchpad_retrieve(server, tags);
+  case LEME_COMMAND_ZOOM: {
+    struct leme_output *output =
+        leme_output_at(server, server->cursor->x, server->cursor->y);
+
+    return output != NULL &&
+           leme_zoom_set(output, command->factor, command->relative);
+  }
   }
   wlr_log(WLR_ERROR, "%s", "leme: invalid command");
   return false;

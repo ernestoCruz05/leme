@@ -258,6 +258,7 @@ void leme_render_output_frame(struct leme_output *output) {
   leme_view_flush_deferred_configures(output->server);
   clock_gettime(CLOCK_MONOTONIC, &now);
   leme_animation_manager_tick(&output->server->animations, &now);
+  leme_zoom_refresh(output);
   if (leme_animation_manager_active_for_owner(&output->server->animations,
                                               output)) {
     wlr_output_schedule_frame(output->wlr_output);

@@ -68,6 +68,11 @@ style {
 #         duration 340
 #         curve 0.30 1.50 0.50 1.00
 #     }
+#     # Zoom steps glide:
+#     zoom {
+#         duration 150
+#         curve ease_out
+#     }
 #     workspace {
 #         duration 180
 #         # Change glide_fade to full_slide for a full-width slide.
@@ -311,6 +316,7 @@ binds "common" {
     $mod+r reload_config
     $mod+space mode resize
     $mod+SHIFT+e quit
+    # pinch:4 gesture_zoom
 }
 
 binds "resize" {

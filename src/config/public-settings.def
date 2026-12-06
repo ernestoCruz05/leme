@@ -651,6 +651,8 @@ PUBLIC_SCHEMA(ANIMATION, "animation", false,
                            "Tiled window move and resize animation"),
               PUBLIC_FIELD("overview", ANIMATION_EVENT, false, true, NULL,
                            SENSITIVE, ALWAYS, NULL, "Tag overview animation"),
+              PUBLIC_FIELD("zoom", ANIMATION_EVENT, false, true, NULL,
+                           SENSITIVE, ALWAYS, NULL, "Output zoom animation"),
               PUBLIC_FIELD("workspace", WORKSPACE_ANIMATION, false, true, NULL,
                            SENSITIVE, ALWAYS, NULL,
                            "Workspace switching animation"))

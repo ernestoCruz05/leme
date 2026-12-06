@@ -131,6 +131,8 @@ struct leme_gesture_event {
   double extent_y;
   enum leme_edge_side screen_edge;
   enum leme_edge_half screen_half;
+  double x;
+  double y;
 };
 
 enum leme_workspace_swipe {

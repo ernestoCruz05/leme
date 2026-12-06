@@ -1,8 +1,11 @@
 #include "core/command.h"
+#include "output/zoom_view.h"
 #include "workspace/tag.h"
 
+#include <ctype.h>
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdarg.h>
 #include <stdbool.h>
 #include <stddef.h>
@@ -82,6 +85,7 @@ _Static_assert(sizeof(enum leme_direction) == sizeof(unsigned) &&
 #define ARG_PIXELS(value)                                                      \
   {.kind = LEME_COMMAND_ARG_PIXELS, .optional = true, .fallback = (value)},
 #define ARG_DELTA {.kind = LEME_COMMAND_ARG_DELTA},
+#define ARG_ZOOM {.kind = LEME_COMMAND_ARG_ZOOM},
 #define ARG_VT {.kind = LEME_COMMAND_ARG_VT},
 #define ARG_TEXT {.kind = LEME_COMMAND_ARG_TEXT},
 #define ARG_NAME(may_omit)                                                     \
@@ -200,6 +204,20 @@ static bool leme_command_parse_int(const char *text, long minimum, int *value) {
   return true;
 }
 
+static bool leme_command_parse_zoom(const char *text,
+                                    struct leme_command *command) {
+  char *end = NULL;
+
+  errno = 0;
+  command->factor = strtod(text, &end);
+  command->relative = text[0] == '+' || text[0] == '-';
+  return errno == 0 && end != text && *end == '\0' &&
+         !isspace((unsigned char)text[0]) && isfinite(command->factor) &&
+         (command->relative ? command->factor != 0.0
+                            : command->factor >= LEME_ZOOM_MIN &&
+                                  command->factor <= LEME_ZOOM_MAX);
+}
+
 static char **command_copy_argv(const char *name, char *const *params,
                                 size_t count) {
   char **argv = (char **)calloc(count + 2, sizeof(*argv));
@@ -312,6 +330,11 @@ leme_command_parse_arg(struct leme_command *command,
                    command->amount != 0
                ? LEME_COMMAND_STATUS_OK
                : LEME_COMMAND_STATUS_INVALID;
+  case LEME_COMMAND_ARG_ZOOM:
+    if (!leme_command_parse_zoom(word, command)) {
+      return LEME_COMMAND_STATUS_INVALID;
+    }
+    break;
   case LEME_COMMAND_ARG_VT:
     return leme_command_parse_u16(word, &command->vt) && command->vt <= 12
                ? LEME_COMMAND_STATUS_OK
@@ -484,6 +507,7 @@ bool leme_command_words(const struct leme_command *command,
       word->text = command->text;
       break;
     case LEME_COMMAND_ARG_TEXT:
+    case LEME_COMMAND_ARG_ZOOM:
       if (command->text == NULL || command->text[0] == '\0') {
         return false;
       }

@@ -2,8 +2,11 @@
 #include "core/server.h"
 #include "input/input.h"
 #include "input/internal.h"
+#include "input/pinch_zoom.h"
+#include "input/pointer_internal.h"
 #include "input/swipe_tracker.h"
 #include "input/touch_gesture.h"
+#include "output/output.h"
 #include "overview/overview.h"
 #include "protocols/input.h"
 #include "protocols/session.h"
@@ -15,6 +18,7 @@
 #include <stdlib.h>
 #include <time.h>
 #include <wlr/backend/libinput.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_input_device.h>
 #include <wlr/types/wlr_pointer.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
@@ -329,6 +333,25 @@ static void leme_input_gesture_scrub_end(struct leme_server *server,
   }
 }
 
+static void
+leme_input_gesture_scrub_release(struct leme_server *server,
+                                 const struct leme_gesture_event *event) {
+  struct leme_gesture_state *state = &server->gesture_route;
+
+  leme_swipe_tracker_push(&state->tracker, 0.0, event->time_msec);
+  const bool commit =
+      !event->cancelled &&
+      leme_swipe_commits(&state->tracker, state->progress,
+                         leme_input_gesture_scrub_settings(server)->threshold,
+                         event->time_msec);
+  const double velocity =
+      event->cancelled
+          ? 0.0
+          : leme_swipe_tracker_velocity(&state->tracker, event->time_msec);
+
+  leme_input_gesture_scrub_end(server, commit, velocity);
+}
+
 static bool leme_input_gesture_scrub_begin(struct leme_server *server,
                                            enum leme_gesture_axis axis,
                                            const struct leme_binding *opening) {
@@ -474,6 +497,96 @@ static void leme_input_gesture_start(struct leme_server *server,
   };
 }
 
+static void
+leme_input_gesture_zoom_content(struct leme_server *server,
+                                const struct leme_gesture_event *event) {
+  struct leme_gesture_state *state = &server->gesture_route;
+
+  state->zoom_content_x = event->x;
+  state->zoom_content_y = event->y;
+  leme_zoom_to_layout(server, &state->zoom_content_x, &state->zoom_content_y);
+}
+
+static bool
+leme_input_gesture_zoom_begin(struct leme_server *server,
+                              const struct leme_gesture_event *event) {
+  struct leme_gesture_state *state = &server->gesture_route;
+  struct leme_output *output =
+      event->direct
+          ? leme_output_at(server, event->x, event->y)
+          : leme_output_at(server, server->cursor->x, server->cursor->y);
+
+  if (output == NULL || !state->bindings || server->overview != NULL ||
+      (state->kind == LEME_BINDING_SWIPE &&
+       !(output->zoom.view.factor > LEME_ZOOM_MIN)) ||
+      leme_input_gesture_binding(server, state->source, LEME_BINDING_PINCH,
+                                 event->fingers, state->modifiers,
+                                 LEME_GESTURE_NONE, LEME_EDGE_NONE) == NULL) {
+    return false;
+  }
+  leme_output_set_focused(server, output, false);
+  state->route = LEME_GESTURE_ROUTE_ZOOM;
+  state->zoom_output = output;
+  state->zoom_start = output->zoom.target;
+  leme_input_gesture_zoom_content(server, event);
+  return true;
+}
+
+static void
+leme_input_gesture_zoom_update(struct leme_server *server,
+                               const struct leme_gesture_event *event) {
+  struct leme_gesture_state *state = &server->gesture_route;
+  struct leme_output *output = state->zoom_output;
+  const struct leme_workspace_switch_gesture_settings *flick =
+      &server->config->gestures.workspace_switch;
+  const struct leme_pinch_zoom_level level =
+      leme_pinch_zoom_level(state->zoom_start, event->scale);
+
+  state->zoom_start = leme_pinch_zoom_rebase(state->zoom_start, event->scale);
+  if (level.overview && !state->zoom_overview && server->overview == NULL) {
+    leme_zoom_track(output, LEME_ZOOM_MIN);
+    leme_output_set_focused(server, output, false);
+    state->zoom_overview =
+        leme_overview_scrub_begin(server, leme_overview_open_layout(server));
+    state->axis = LEME_GESTURE_AXIS_OVERVIEW;
+    state->progress = 0.0;
+    leme_swipe_tracker_init(&state->tracker, flick->velocity_window_ms,
+                            flick->deceleration);
+  }
+  if (level.overview && state->zoom_overview) {
+    leme_swipe_tracker_push(&state->tracker, level.progress - state->progress,
+                            event->time_msec);
+    state->progress = level.progress;
+    leme_overview_scrub_update(server, level.progress);
+    return;
+  }
+  if (state->zoom_overview) {
+    leme_overview_close(server);
+    state->zoom_overview = false;
+    leme_input_gesture_zoom_content(server, event);
+  }
+  leme_zoom_track(output, level.factor);
+  if (event->direct) {
+    leme_zoom_hold(output, state->zoom_content_x, state->zoom_content_y,
+                   event->x, event->y);
+  } else if (output->zoom.view.factor > LEME_ZOOM_MIN) {
+    leme_input_pointer_warp(server, event->device, event->time_msec,
+                            server->cursor->x + event->dx,
+                            server->cursor->y + event->dy);
+    leme_zoom_follow(server, server->cursor->x, server->cursor->y);
+  }
+}
+
+static void
+leme_input_gesture_zoom_end(struct leme_server *server,
+                            const struct leme_gesture_event *event) {
+  if (server->gesture_route.zoom_overview) {
+    leme_input_gesture_scrub_release(server, event);
+  } else {
+    leme_zoom_track_end(server->gesture_route.zoom_output);
+  }
+}
+
 void leme_input_gesture_cancel(struct leme_server *server) {
   struct leme_gesture_state *state = &server->gesture_route;
   struct timespec now = {0};
@@ -495,6 +608,10 @@ void leme_input_gesture_cancel(struct leme_server *server) {
     break;
   case LEME_GESTURE_ROUTE_GRAB:
     leme_input_pointer_gesture_grab_end(server, true);
+    break;
+  case LEME_GESTURE_ROUTE_ZOOM:
+    leme_input_gesture_zoom_end(
+        server, &(const struct leme_gesture_event){.cancelled = true});
     break;
   case LEME_GESTURE_ROUTE_FORWARD: {
     (void)clock_gettime(CLOCK_MONOTONIC, &now);
@@ -533,6 +650,9 @@ void leme_input_gesture_swipe_begin(struct leme_server *server,
   leme_input_gesture_start(server, LEME_BINDING_SWIPE, event);
   if (event->screen_edge != LEME_EDGE_NONE) {
     state->route = LEME_GESTURE_ROUTE_PENDING;
+    return;
+  }
+  if (event->direct && leme_input_gesture_zoom_begin(server, event)) {
     return;
   }
   const struct leme_binding *grab =
@@ -635,6 +755,10 @@ void leme_input_gesture_swipe_update(struct leme_server *server,
   case LEME_GESTURE_ROUTE_GRAB:
     leme_input_pointer_gesture_grab_motion(server, event->time_msec, event->dx,
                                            event->dy);
+    return;
+  case LEME_GESTURE_ROUTE_ZOOM:
+    leme_zoom_hold(state->zoom_output, state->zoom_content_x,
+                   state->zoom_content_y, event->x, event->y);
     return;
   case LEME_GESTURE_ROUTE_PENDING:
     state->dx += event->dx;
@@ -754,22 +878,13 @@ void leme_input_gesture_swipe_end(struct leme_server *server,
       leme_input_gesture_fire(server);
     }
     break;
-  case LEME_GESTURE_ROUTE_SCRUB: {
-    leme_swipe_tracker_push(&state->tracker, 0.0, event->time_msec);
-    const bool commit =
-        !event->cancelled &&
-        leme_swipe_commits(&state->tracker, state->progress,
-                           leme_input_gesture_scrub_settings(server)->threshold,
-                           event->time_msec);
-    const double velocity =
-        event->cancelled
-            ? 0.0
-            : leme_swipe_tracker_velocity(&state->tracker, event->time_msec);
-
+  case LEME_GESTURE_ROUTE_SCRUB:
     leme_input_workspace_gesture_reset(server);
-    leme_input_gesture_scrub_end(server, commit, velocity);
+    leme_input_gesture_scrub_release(server, event);
     break;
-  }
+  case LEME_GESTURE_ROUTE_ZOOM:
+    leme_input_gesture_zoom_end(server, event);
+    break;
   }
   server->gesture_route = (struct leme_gesture_state){0};
 }
@@ -779,6 +894,9 @@ void leme_input_gesture_pinch_begin(struct leme_server *server,
   struct leme_gesture_state *state = &server->gesture_route;
 
   leme_input_gesture_start(server, LEME_BINDING_PINCH, event);
+  if (leme_input_gesture_zoom_begin(server, event)) {
+    return;
+  }
   if (state->bindings &&
       leme_input_gesture_candidate(server, state->source, LEME_BINDING_PINCH,
                                    event->fingers, state->modifiers)) {
@@ -801,6 +919,10 @@ void leme_input_gesture_pinch_update(struct leme_server *server,
   }
   leme_session_notify_activity(server);
   state->scale = event->scale;
+  if (state->route == LEME_GESTURE_ROUTE_ZOOM) {
+    leme_input_gesture_zoom_update(server, event);
+    return;
+  }
   if (state->route == LEME_GESTURE_ROUTE_FORWARD) {
     wlr_pointer_gestures_v1_send_pinch_update(
         server->pointer_gestures, server->seat, event->time_msec, event->dx,
@@ -869,6 +991,8 @@ void leme_input_gesture_pinch_end(struct leme_server *server,
     wlr_pointer_gestures_v1_send_pinch_end(server->pointer_gestures,
                                            server->seat, event->time_msec,
                                            event->cancelled);
+  } else if (state->route == LEME_GESTURE_ROUTE_ZOOM) {
+    leme_input_gesture_zoom_end(server, event);
   } else if (state->route == LEME_GESTURE_ROUTE_BINDING && !event->cancelled) {
     leme_input_gesture_fire(server);
   }

@@ -1604,6 +1604,9 @@ bool leme_output_set_enabled(struct leme_output *output, bool enabled) {
   if (server->gesture.output == output) {
     leme_input_workspace_gesture_cancel(server);
   }
+  if (server->gesture_route.zoom_output == output) {
+    leme_input_gesture_cancel(server);
+  }
   leme_sticky_handle_output_destroy(server, output, successor);
   leme_output_home_evacuate(output, successor);
   output->disabled = true;
@@ -1716,6 +1719,9 @@ static void leme_output_handle_destroy(struct wl_listener *listener,
   if (server != NULL && server->gesture.output == output) {
     leme_input_workspace_gesture_cancel(server);
   }
+  if (server != NULL && server->gesture_route.zoom_output == output) {
+    leme_input_gesture_cancel(server);
+  }
   leme_scratchpad_handle_output_destroy(server, output);
   leme_sticky_handle_output_destroy(server, output, successor);
   leme_render_output_animations_finish(output);
@@ -1795,6 +1801,8 @@ static void leme_output_handle_new(struct wl_listener *listener, void *data) {
   output->server = server;
   output->wlr_output = wlr_output;
   output->power_on = true;
+  output->zoom.view.factor = LEME_ZOOM_MIN;
+  output->zoom.target = LEME_ZOOM_MIN;
   if (!leme_output_init_tags(output)) {
     wlr_log(WLR_ERROR, "leme: failed to allocate tags for output %s",
             wlr_output->name);

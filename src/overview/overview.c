@@ -1171,6 +1171,7 @@ leme_overview_open(struct leme_server *server,
     return NULL;
   }
   server->overview = overview;
+  leme_zoom_reset(output);
   leme_desk_owner_claim(server, &leme_overview_owner, 0);
   leme_render_workspace_refresh_views(output);
   wlr_seat_pointer_notify_clear_focus(server->seat);

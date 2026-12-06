@@ -492,6 +492,7 @@ leme_config_parse_animation_block(const struct leme_option_parse *parse) {
       strcmp(entry->name, "open") == 0       ? LEME_ANIMATION_OPEN
       : strcmp(entry->name, "close") == 0    ? LEME_ANIMATION_CLOSE
       : strcmp(entry->name, "overview") == 0 ? LEME_ANIMATION_OVERVIEW
+      : strcmp(entry->name, "zoom") == 0     ? LEME_ANIMATION_ZOOM
                                              : LEME_ANIMATION_MOVE;
   return leme_config_parse_animation_event(config, entry,
                                            event == LEME_ANIMATION_OPEN ||
@@ -519,6 +520,10 @@ static const struct leme_option leme_animation_options[] = {
      .flags = LEME_OPTION_MULTI,
      .parse = leme_config_parse_animation_block},
     {.name = "overview",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_animation_block},
+    {.name = "zoom",
      .kind = LEME_OPTION_CUSTOM,
      .flags = LEME_OPTION_MULTI,
      .parse = leme_config_parse_animation_block},

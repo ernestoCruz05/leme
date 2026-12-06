@@ -985,6 +985,7 @@ static void leme_view_focus_eligible(struct leme_view *view, bool raise) {
     }
     leme_view_set_activated(view, true);
     server->focused_view = view;
+    leme_zoom_focus_view(server, view);
     leme_public_server_view_focused(view, true);
   } else {
     leme_public_server_view_focused(view, false);

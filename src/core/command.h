@@ -43,6 +43,7 @@ enum leme_command_arg_kind {
   LEME_COMMAND_ARG_OUTPUT,
   LEME_COMMAND_ARG_PIXELS,
   LEME_COMMAND_ARG_DELTA,
+  LEME_COMMAND_ARG_ZOOM,
   LEME_COMMAND_ARG_VT,
   LEME_COMMAND_ARG_TEXT,
   LEME_COMMAND_ARG_NAME,
@@ -101,6 +102,8 @@ struct leme_command {
   enum leme_output_switch output_switch;
   enum leme_overview_action overview;
   int amount;
+  double factor;
+  bool relative;
   bool follow;
   bool backward;
   bool extend;

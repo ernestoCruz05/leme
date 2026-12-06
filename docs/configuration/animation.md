@@ -2,8 +2,9 @@
 
 Animations are off until the `animation` block turns them on, one event at a
 time: `open` and `close` for windows appearing and disappearing, `move` for
-windows changing place or size, `workspace` for tag switches, and `overview`
-for the [tag overview](tags.md#overview).
+windows changing place or size, `workspace` for tag switches, `overview` for
+the [tag overview](tags.md#overview), and `zoom` for
+[zoom](outputs.md#zoom) steps.
 
 ```scfg
 animation {
@@ -32,7 +33,7 @@ An empty block such as `open { }` turns that event on with the defaults below.
 
 ## Window events
 
-`open`, `close`, `move` and `overview` take these keys:
+`open`, `close`, `move`, `overview` and `zoom` take these keys:
 
 | Key | Values | Default | Effect |
 | --- | --- | --- | --- |
@@ -49,8 +50,8 @@ Switching a tag to or from the desktop layout uses `move` too.
 
 ## Springs
 
-A `spring` block in `open`, `close`, `move`, `overview` or `workspace` replaces
-`duration`, `curve` and `opacity_curve`:
+A `spring` block in `open`, `close`, `move`, `overview`, `zoom` or `workspace`
+replaces `duration`, `curve` and `opacity_curve`:
 
 ```scfg
 animation {

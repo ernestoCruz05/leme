@@ -50,6 +50,7 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 | `output_toggle NAME` | disables an enabled output, enables a disabled one |
 | `output_power NAME on\|off\|toggle` | turns the screen on or off and leaves its windows on its tags |
 | `rotation_lock on\|off\|toggle` | stops or resumes [automatic rotation](../configuration/outputs.md#automatic-rotation) |
+| `zoom FACTOR\|+STEP\|-STEP` | sets the [zoom](../configuration/outputs.md#zoom) of the output under the pointer, or changes it by a step |
 
 `NAME` is a connector name.
 
@@ -64,13 +65,15 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 
 ## Gestures
 
-These only work on a [swipe binding](../configuration/keybindings.md#gestures)
-without a direction, such as `SUPER+swipe:4 gesture_move`.
+These only work on a [gesture binding](../configuration/keybindings.md#gestures)
+without a direction, such as `SUPER+swipe:4 gesture_move` or
+`pinch:4 gesture_zoom`.
 
 | Command | Effect |
 | --- | --- |
 | `gesture_move` | moves the window under the pointer with your fingers, like a SUPER-drag |
 | `gesture_resize` | resizes the window under the pointer with your fingers, like a SUPER-right-drag |
+| `gesture_zoom` | [zooms](../configuration/outputs.md#zoom) with a pinch, and pinching in past 1x opens the tag overview |
 
 ## Scratchpads
 

@@ -3,6 +3,7 @@
 
 #include "core/leme.h"
 #include "output/rotation.h"
+#include "output/zoom.h"
 #include "public/identity.h"
 #include "workspace/layout.h"
 #include "workspace/tag.h"
@@ -48,6 +49,7 @@ struct leme_output {
   bool commit_failed;
   bool adaptive_sync_fullscreen;
   struct leme_rotation_output rotation;
+  struct leme_zoom zoom;
 };
 
 bool leme_output_init(struct leme_server *server);
