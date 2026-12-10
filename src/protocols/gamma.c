@@ -16,6 +16,10 @@ static void leme_gamma_handle_set(struct wl_listener *listener, void *data) {
   if (output == NULL) {
     return;
   }
+  if (event->control != NULL && output->wlr_output->image_description != NULL) {
+    wlr_gamma_control_v1_send_failed_and_destroy(event->control);
+    return;
+  }
   output->gamma_changed = true;
   wlr_output_schedule_frame(output->wlr_output);
 }
@@ -48,6 +52,10 @@ void leme_gamma_apply(struct leme_output *output,
           output->server->gamma_control_manager, output->wlr_output);
   struct wlr_output_state pending = {0};
 
+  if (control != NULL && output->wlr_output->image_description != NULL) {
+    wlr_gamma_control_v1_send_failed_and_destroy(control);
+    control = NULL;
+  }
   output->gamma_changed = false;
   if (!wlr_output_state_copy(&pending, state)) {
     return;

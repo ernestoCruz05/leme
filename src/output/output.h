@@ -48,6 +48,7 @@ struct leme_output {
   bool tearing_fallback;
   bool commit_failed;
   bool adaptive_sync_fullscreen;
+  bool hdr;
   struct leme_rotation_output rotation;
   struct leme_zoom zoom;
 };

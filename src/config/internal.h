@@ -28,6 +28,7 @@ extern const char *const leme_choice_gesture_fire[2];
 extern const char *const leme_choice_layout[LEME_LAYOUT_COUNT];
 extern const char *const leme_choice_overview_layout[2];
 extern const char *const leme_choice_overview_strip[2];
+extern const char *const leme_choice_renderer[4];
 extern const char *const leme_choice_secondary_gpu[2];
 extern const char *const leme_choice_workspace_style[2];
 extern const char *const leme_pointer_click_names[3];

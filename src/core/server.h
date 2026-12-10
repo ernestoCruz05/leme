@@ -108,6 +108,7 @@ struct leme_gesture_state {
   bool zoom_overview;
 };
 struct wlr_alpha_modifier_v1;
+struct wlr_color_manager_v1;
 struct wlr_compositor;
 struct wlr_content_type_manager_v1;
 struct wlr_cursor;
@@ -153,6 +154,7 @@ struct leme_server {
   struct wlr_single_pixel_buffer_manager_v1 *single_pixel_buffer_manager;
   struct wlr_alpha_modifier_v1 *alpha_modifier;
   struct wlr_content_type_manager_v1 *content_type_manager;
+  struct wlr_color_manager_v1 *color_manager;
   struct wlr_scene *scene;
   struct wlr_scene_output_layout *scene_output_layout;
   struct wlr_scene_tree *scene_background;
@@ -190,6 +192,7 @@ struct leme_server {
   struct wl_event_source *publication_idle;
   struct wl_event_source *pointer_rebase_idle;
   struct wl_event_source *binding_repeat_timer;
+  struct wl_event_source *staging_idle;
   struct wl_event_source *cursor_hide_timer;
   bool cursor_hidden;
   bool cursor_touch;
@@ -286,6 +289,7 @@ struct leme_server {
   bool started;
   bool session_target;
   struct leme_config *config;
+  struct leme_config *startup_config;
   struct leme_config_store *config_store;
 };
 

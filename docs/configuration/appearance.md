@@ -30,6 +30,7 @@ style {
 | `corner_radius` | pixels | `0` | rounded corners, see [effects](#effects) |
 | `blur` | `0` to `64` | `0` | blur behind translucent windows, see [effects](#effects) |
 | `fullscreen_covers` | `none`, `top`, `overlay` | `top` | layers a fullscreen window covers, see [fullscreen](#fullscreen) |
+| `renderer` | `auto`, `gles2`, `vulkan`, `pixman` | `auto` | renderer used from the next start, see [renderer](#renderer) |
 
 Sizes are in logical pixels, so they grow with the output scale. A window
 rule's `opacity` replaces the style opacity instead of multiplying it.
@@ -73,3 +74,10 @@ fullscreen window. Fullscreen windows are always opaque.
 
 Desktop titlebars, menus and icons are styled with named `style` blocks, see
 [desktop styling](desktop.md#styling).
+
+## Renderer
+
+`renderer` takes effect when Leme starts. `auto` picks Vulkan when an output
+has `hdr true` and the wlroots default otherwise. `pixman` draws on the CPU,
+without corners or blur. `WLR_RENDERER` in the environment overrides the key,
+and a renderer that fails to start falls back to `auto`.

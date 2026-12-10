@@ -21,12 +21,17 @@ index 165166c3..00f4ac9c 100644
  	internal_config.set10('HAVE_' + name.underscorify().to_upper(), have)
 diff --git a/include/render/blur.h b/include/render/blur.h
 new file mode 100644
-index 00000000..7fabe277
+index 00000000..8a286712
 --- /dev/null
 +++ b/include/render/blur.h
-@@ -0,0 +1,14 @@
+@@ -0,0 +1,25 @@
 +#ifndef RENDER_BLUR_H
 +#define RENDER_BLUR_H
++
++#include <stdbool.h>
++#include <stdint.h>
++#include <pixman.h>
++#include <wlr/util/box.h>
 +
 +#define WLR_BLUR_MAX_PASSES 6
 +
@@ -37,6 +42,12 @@ index 00000000..7fabe277
 +};
 +
 +struct wlr_blur_params wlr_blur_params_for_radius(float radius);
++struct wlr_box wlr_blur_span(const struct wlr_box *area, int reach,
++	int fb_width, int fb_height);
++int64_t wlr_blur_span_cost(const pixman_box32_t *area, int reach,
++	int fb_width, int fb_height);
++bool wlr_blur_spans_disjoint(const pixman_box32_t *rects, int count,
++	int reach);
 +
 +#endif
 diff --git a/include/render/gles2.h b/include/render/gles2.h
@@ -131,6 +142,116 @@ index 6b852dcb..5490d7f0 100644
  };
  
  struct wlr_gles2_buffer {
+diff --git a/include/render/vulkan.h b/include/render/vulkan.h
+index f96619f2..84a3e616 100644
+--- a/include/render/vulkan.h
++++ b/include/render/vulkan.h
+@@ -12,6 +12,7 @@
+ #include <wlr/render/interface.h>
+ #include <wlr/util/addon.h>
+ #include "util/rect_union.h"
++#include "render/blur.h"
+ 
+ struct wlr_vk_descriptor_pool;
+ struct wlr_vk_texture;
+@@ -166,6 +167,9 @@ enum wlr_vk_texture_transform {
+ enum wlr_vk_shader_source {
+ 	WLR_VK_SHADER_SOURCE_TEXTURE,
+ 	WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
++	WLR_VK_SHADER_SOURCE_BLUR_DOWN,
++	WLR_VK_SHADER_SOURCE_BLUR_UP,
++	WLR_VK_SHADER_SOURCE_BLUR_FINISH,
+ };
+ 
+ // Constants used to pick the color transform for the blend-to-output
+@@ -186,6 +190,9 @@ struct wlr_vk_pipeline_key {
+ 
+ 	// only used if source is texture
+ 	enum wlr_vk_texture_transform texture_transform;
++
++	bool rounded;
++	bool blur_encode;
+ };
+ 
+ struct wlr_vk_pipeline {
+@@ -224,6 +231,16 @@ struct wlr_vk_render_buffer_out {
+ 	bool transitioned;
+ };
+ 
++struct wlr_vk_blur_level {
++	int width, height;
++	VkImage image;
++	VkDeviceMemory memory;
++	VkImageView image_view;
++	VkFramebuffer framebuffer;
++	VkDescriptorSet ds;
++	struct wlr_vk_descriptor_pool *ds_pool;
++};
++
+ // Renderer-internal representation of an wlr_buffer imported for rendering.
+ struct wlr_vk_render_buffer {
+ 	struct wlr_buffer *wlr_buffer;
+@@ -262,14 +279,22 @@ struct wlr_vk_render_buffer {
+ 		VkDeviceMemory blend_memory;
+ 		VkDescriptorSet blend_descriptor_set;
+ 		struct wlr_vk_descriptor_pool *blend_attachment_pool;
++		VkDescriptorSet blend_sampled_descriptor_set;
++		struct wlr_vk_descriptor_pool *blend_sampled_pool;
+ 		bool blend_transitioned;
+ 	} two_pass;
++
++	struct {
++		struct wlr_vk_render_format_setup *render_setup;
++		struct wlr_vk_blur_level levels[WLR_BLUR_MAX_PASSES];
++	} blur;
+ };
+ 
+ bool vulkan_setup_one_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+ 	const struct wlr_dmabuf_attributes *dmabuf, bool srgb);
+ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+ 	const struct wlr_dmabuf_attributes *dmabuf);
++bool vulkan_render_buffer_blur_ensure(struct wlr_vk_render_buffer *buffer);
+ 
+ struct wlr_vk_command_buffer {
+ 	VkCommandBuffer vk;
+@@ -302,6 +327,9 @@ struct wlr_vk_renderer {
+ 	VkShaderModule tex_frag_module;
+ 	VkShaderModule quad_frag_module;
+ 	VkShaderModule output_module;
++	VkShaderModule blur_down_module;
++	VkShaderModule blur_up_module;
++	VkShaderModule blur_finish_module;
+ 
+ 	struct wl_list pipeline_layouts; // struct wlr_vk_pipeline_layout.link
+ 
+@@ -368,6 +396,27 @@ struct wlr_vk_frag_texture_pcr_data {
+ 	float matrix[4][4]; // only a 3x3 subset is used
+ 	float alpha;
+ 	float luminance_multiplier;
++	float corner_center[2];
++	float corner_half_size[2];
++	float corner_radius;
++};
++
++struct wlr_vk_frag_quad_pcr_data {
++	float color[4];
++	float corner_center[2];
++	float corner_half_size[2];
++	float corner_radius;
++	float border_thickness;
++};
++
++struct wlr_vk_frag_blur_pcr_data {
++	float bounds[4];
++	float halfpixel[2];
++	float offset;
++	float alpha;
++	float corner_center[2];
++	float corner_half_size[2];
++	float corner_radius;
+ };
+ 
+ struct wlr_vk_frag_output_pcr_data {
 diff --git a/include/wlr/meson.build b/include/wlr/meson.build
 index 5d25a577..e48c3259 100644
 --- a/include/wlr/meson.build
@@ -168,11 +289,43 @@ index 61ab7713..a97038c1 100644
  	/* Clip region, leave NULL to disable clipping */
  	const pixman_region32_t *clip;
  	/* Blend mode */
+diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
+index 50f8c558..5f477911 100644
+--- a/include/wlr/render/vulkan.h
++++ b/include/wlr/render/vulkan.h
+@@ -32,5 +32,7 @@ void wlr_vk_texture_get_image_attribs(struct wlr_texture *texture,
+ 	struct wlr_vk_image_attribs *attribs);
+ bool wlr_vk_texture_has_alpha(struct wlr_texture *texture);
+ 
++void wlr_vk_renderer_release_staging(struct wlr_renderer *renderer);
++
+ #endif
+ 
+diff --git a/include/wlr/types/wlr_output.h b/include/wlr/types/wlr_output.h
+index 4485b369..18885c94 100644
+--- a/include/wlr/types/wlr_output.h
++++ b/include/wlr/types/wlr_output.h
+@@ -106,6 +106,7 @@ struct wlr_output_image_description {
+ 	} mastering_luminance;
+ 	double max_cll; // max content light level
+ 	double max_fall; // max frame-average light level
++	double reference_luminance;
+ };
+ 
+ /**
 diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
-index 6c627b1f..210b04fb 100644
+index 6c627b1f..7d57e24f 100644
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
-@@ -143,6 +143,8 @@ struct wlr_scene_rect {
+@@ -117,6 +117,7 @@ struct wlr_scene {
+ 		bool direct_scanout;
+ 		bool calculate_visibility;
+ 		bool highlight_transparent_region;
++		float max_backdrop_blur;
+ 	} WLR_PRIVATE;
+ };
+ 
+@@ -143,6 +144,8 @@ struct wlr_scene_rect {
  	struct wlr_scene_node node;
  	int width, height;
  	float color[4];
@@ -181,7 +334,7 @@ index 6c627b1f..210b04fb 100644
  };
  
  struct wlr_scene_outputs_update_event {
-@@ -188,6 +190,11 @@ struct wlr_scene_buffer {
+@@ -188,6 +191,11 @@ struct wlr_scene_buffer {
  	struct wlr_scene_output *primary_output;
  
  	float opacity;
@@ -193,7 +346,7 @@ index 6c627b1f..210b04fb 100644
  	enum wlr_scale_filter_mode filter_mode;
  	struct wlr_fbox src_box;
  	int dst_width, dst_height;
-@@ -232,6 +239,10 @@ struct wlr_scene_output {
+@@ -232,6 +240,10 @@ struct wlr_scene_output {
  
  	int x, y;
  
@@ -204,7 +357,7 @@ index 6c627b1f..210b04fb 100644
  	struct {
  		struct wl_signal destroy;
  	} events;
-@@ -469,6 +480,9 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
+@@ -469,6 +481,9 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
   */
  void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[static 4]);
  
@@ -214,7 +367,7 @@ index 6c627b1f..210b04fb 100644
  /**
   * Add a node displaying a buffer to the scene-graph.
   *
-@@ -554,6 +568,18 @@ void wlr_scene_buffer_set_transform(struct wlr_scene_buffer *scene_buffer,
+@@ -554,6 +569,18 @@ void wlr_scene_buffer_set_transform(struct wlr_scene_buffer *scene_buffer,
  void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
  	float opacity);
  
@@ -233,7 +386,7 @@ index 6c627b1f..210b04fb 100644
  /**
  * Sets the filter mode to use when scaling the buffer
  */
-@@ -595,6 +621,9 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output);
+@@ -595,6 +622,9 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output);
  void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
  	int lx, int ly);
  
@@ -282,10 +435,10 @@ index 41ce1ea2..85030be3 100644
 +endif
 diff --git a/render/blur.c b/render/blur.c
 new file mode 100644
-index 00000000..a0398286
+index 00000000..279924a4
 --- /dev/null
 +++ b/render/blur.c
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,72 @@
 +#include <math.h>
 +#include "render/blur.h"
 +
@@ -315,8 +468,51 @@ index 00000000..a0398286
 +		(float)((1 << passes) - 1));
 +	return params;
 +}
++
++struct wlr_box wlr_blur_span(const struct wlr_box *area, int reach,
++		int fb_width, int fb_height) {
++	struct wlr_box span = {
++		.x = area->x - reach < 0 ? 0 : area->x - reach,
++		.y = area->y - reach < 0 ? 0 : area->y - reach,
++	};
++	int span_x1 = area->x + area->width + reach;
++	int span_y1 = area->y + area->height + reach;
++	span.width = (span_x1 > fb_width ? fb_width : span_x1) - span.x;
++	span.height = (span_y1 > fb_height ? fb_height : span_y1) - span.y;
++	return span;
++}
++
++int64_t wlr_blur_span_cost(const pixman_box32_t *area, int reach,
++		int fb_width, int fb_height) {
++	struct wlr_box box = {
++		.x = area->x1,
++		.y = area->y1,
++		.width = area->x2 - area->x1,
++		.height = area->y2 - area->y1,
++	};
++	struct wlr_box span = wlr_blur_span(&box, reach, fb_width, fb_height);
++	if (span.width <= 0 || span.height <= 0) {
++		return 0;
++	}
++	return (int64_t)span.width * span.height;
++}
++
++bool wlr_blur_spans_disjoint(const pixman_box32_t *rects, int count,
++		int reach) {
++	for (int i = 0; i < count; i++) {
++		for (int j = i + 1; j < count; j++) {
++			if (rects[i].x1 - reach < rects[j].x2 + reach &&
++					rects[j].x1 - reach < rects[i].x2 + reach &&
++					rects[i].y1 - reach < rects[j].y2 + reach &&
++					rects[j].y1 - reach < rects[i].y2 + reach) {
++				return false;
++			}
++		}
++	}
++	return true;
++}
 diff --git a/render/gles2/pass.c b/render/gles2/pass.c
-index a70ea132..a867195e 100644
+index a70ea132..0655d7f7 100644
 --- a/render/gles2/pass.c
 +++ b/render/gles2/pass.c
 @@ -28,14 +28,7 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
@@ -346,7 +542,7 @@ index a70ea132..a867195e 100644
  
  	wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
  	wlr_buffer_unlock(pass->buffer->buffer);
-@@ -164,6 +159,315 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
+@@ -164,6 +159,272 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
  	}
  }
  
@@ -475,49 +671,6 @@ index a70ea132..a867195e 100644
 +		(float)corner_box->width / 2.0f, (float)corner_box->height / 2.0f);
 +}
 +
-+static struct wlr_box blur_span(const struct wlr_box *area, int reach,
-+		int fb_width, int fb_height) {
-+	struct wlr_box span = {
-+		.x = area->x - reach < 0 ? 0 : area->x - reach,
-+		.y = area->y - reach < 0 ? 0 : area->y - reach,
-+	};
-+	int span_x1 = area->x + area->width + reach;
-+	int span_y1 = area->y + area->height + reach;
-+	span.width = (span_x1 > fb_width ? fb_width : span_x1) - span.x;
-+	span.height = (span_y1 > fb_height ? fb_height : span_y1) - span.y;
-+	return span;
-+}
-+
-+static int64_t blur_span_cost(const pixman_box32_t *area, int reach,
-+		int fb_width, int fb_height) {
-+	struct wlr_box box = {
-+		.x = area->x1,
-+		.y = area->y1,
-+		.width = area->x2 - area->x1,
-+		.height = area->y2 - area->y1,
-+	};
-+	struct wlr_box span = blur_span(&box, reach, fb_width, fb_height);
-+	if (span.width <= 0 || span.height <= 0) {
-+		return 0;
-+	}
-+	return (int64_t)span.width * span.height;
-+}
-+
-+static bool blur_spans_disjoint(const pixman_box32_t *rects, int count,
-+		int reach) {
-+	for (int i = 0; i < count; i++) {
-+		for (int j = i + 1; j < count; j++) {
-+			if (rects[i].x1 - reach < rects[j].x2 + reach &&
-+					rects[j].x1 - reach < rects[i].x2 + reach &&
-+					rects[i].y1 - reach < rects[j].y2 + reach &&
-+					rects[j].y1 - reach < rects[i].y2 + reach) {
-+				return false;
-+			}
-+		}
-+	}
-+	return true;
-+}
-+
 +static void backdrop_blur_area(struct wlr_gles2_render_pass *pass,
 +		const struct blur_target *target, const pixman_box32_t *area,
 +		const pixman_region32_t *clip) {
@@ -533,7 +686,7 @@ index a70ea132..a867195e 100644
 +		.width = area->x2 - area->x1,
 +		.height = area->y2 - area->y1,
 +	};
-+	struct wlr_box span = blur_span(&box, params->reach, fb_width, fb_height);
++	struct wlr_box span = wlr_blur_span(&box, params->reach, fb_width, fb_height);
 +	if (span.width <= 0 || span.height <= 0) {
 +		return;
 +	}
@@ -636,14 +789,14 @@ index a70ea132..a867195e 100644
 +	const pixman_box32_t *extents = pixman_region32_extents(&region);
 +	int64_t rects_cost = 0;
 +	for (int i = 0; i < rects_len; i++) {
-+		rects_cost += blur_span_cost(&rects[i], target.params.reach,
++		rects_cost += wlr_blur_span_cost(&rects[i], target.params.reach,
 +			fb_width, fb_height);
 +	}
 +
 +	if (rects_len > 1 && rects_len <= 16 &&
-+			rects_cost < blur_span_cost(extents, target.params.reach,
++			rects_cost < wlr_blur_span_cost(extents, target.params.reach,
 +				fb_width, fb_height) &&
-+			blur_spans_disjoint(rects, rects_len, target.params.reach)) {
++			wlr_blur_spans_disjoint(rects, rects_len, target.params.reach)) {
 +		for (int i = 0; i < rects_len; i++) {
 +			pixman_region32_t piece;
 +			pixman_region32_init_rect(&piece, rects[i].x1, rects[i].y1,
@@ -662,7 +815,7 @@ index a70ea132..a867195e 100644
  static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  		const struct wlr_render_texture_options *options) {
  	struct wlr_gles2_render_pass *pass = get_render_pass(wlr_pass);
-@@ -223,7 +527,23 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -223,7 +484,23 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  		}
  	}
  
@@ -687,7 +840,7 @@ index a70ea132..a867195e 100644
  		WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
  
  	glUseProgram(shader->program);
-@@ -244,6 +564,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -244,6 +521,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  
  	glUniform1i(shader->tex, 0);
  	glUniform1f(shader->alpha, alpha);
@@ -697,7 +850,7 @@ index a70ea132..a867195e 100644
  	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
  	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
  
-@@ -263,10 +586,17 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -263,10 +543,17 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  	struct wlr_buffer *wlr_buffer = pass->buffer->buffer;
  	wlr_render_rect_options_get_box(options, wlr_buffer, &box);
  
@@ -717,7 +870,7 @@ index a70ea132..a867195e 100644
  			options->clip == NULL &&
  			box.x == 0 && box.y == 0 &&
  			box.width == wlr_buffer->width &&
-@@ -274,10 +604,20 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -274,10 +561,20 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  		glClearColor(color->r, color->g, color->b, color->a);
  		glClear(GL_COLOR_BUFFER_BIT);
  	} else {
@@ -738,7 +891,7 @@ index a70ea132..a867195e 100644
  		render(&box, options->clip, renderer->shaders.quad.pos_attrib);
  	}
  
-@@ -344,6 +684,12 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
+@@ -344,6 +641,12 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
  	push_gles2_debug(renderer);
  	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
  
@@ -1443,8 +1596,1234 @@ index af738bb4..da3200c6 100644
  }
  
  static const struct wlr_render_pass_impl render_pass_impl = {
+diff --git a/render/vulkan/pass.c b/render/vulkan/pass.c
+index 503e37c0..69e45e98 100644
+--- a/render/vulkan/pass.c
++++ b/render/vulkan/pass.c
+@@ -721,7 +721,15 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_box box;
+ 	wlr_render_rect_options_get_box(options, pass->render_buffer->wlr_buffer, &box);
+ 
+-	switch (options->blend_mode) {
++	float corner_radius = options->corner_radius != NULL ?
++		*options->corner_radius : 0.0f;
++	float border_thickness = options->border_thickness != NULL ?
++		*options->border_thickness : 0.0f;
++	bool rounded = corner_radius > 0.0f || border_thickness > 0.0f;
++	enum wlr_render_blend_mode blend_mode = rounded ?
++		WLR_RENDER_BLEND_MODE_PREMULTIPLIED : options->blend_mode;
++
++	switch (blend_mode) {
+ 	case WLR_RENDER_BLEND_MODE_PREMULTIPLIED:;
+ 		float proj[9], matrix[9];
+ 		wlr_matrix_identity(proj);
+@@ -733,6 +741,7 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 			&(struct wlr_vk_pipeline_key) {
+ 				.source = WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
+ 				.layout = {0},
++				.rounded = rounded,
+ 			});
+ 		if (!pipe) {
+ 			pass->failed = true;
+@@ -745,12 +754,31 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 		};
+ 		encode_proj_matrix(matrix, vert_pcr_data.mat4);
+ 
++		struct wlr_vk_frag_quad_pcr_data frag_pcr_data = {
++			.color = {
++				linear_color[0],
++				linear_color[1],
++				linear_color[2],
++				linear_color[3],
++			},
++			.corner_center = {
++				(float)box.x + (float)box.width / 2.0f,
++				(float)box.y + (float)box.height / 2.0f,
++			},
++			.corner_half_size = {
++				(float)box.width / 2.0f,
++				(float)box.height / 2.0f,
++			},
++			.corner_radius = corner_radius,
++			.border_thickness = border_thickness,
++		};
++
+ 		bind_pipeline(pass, pipe->vk);
+ 		vkCmdPushConstants(cb, pipe->layout->vk,
+ 			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+ 		vkCmdPushConstants(cb, pipe->layout->vk,
+-			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data), sizeof(float) * 4,
+-			linear_color);
++			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++			sizeof(frag_pcr_data), &frag_pcr_data);
+ 
+ 		for (int i = 0; i < clip_rects_len; i++) {
+ 			VkRect2D rect;
+@@ -783,6 +811,340 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 	pixman_region32_fini(&clip);
+ }
+ 
++struct blur_source {
++	VkDescriptorSet ds;
++	int x, y;
++	int width, height;
++	int alloc_width, alloc_height;
++};
++
++struct blur_target {
++	const struct wlr_box *dst_box;
++	const struct wlr_box *corner_box;
++	float corner_radius;
++	float alpha;
++	struct wlr_blur_params params;
++	struct wlr_vk_pipeline *encode;
++	struct wlr_vk_pipeline *down;
++	struct wlr_vk_pipeline *up;
++	struct wlr_vk_pipeline *finish;
++};
++
++static void blur_bind_source(struct wlr_vk_render_pass *pass,
++		const struct wlr_vk_pipeline *pipe, const struct blur_source *source,
++		const float matrix[9], const struct wlr_fbox *uv, float texels,
++		struct wlr_vk_frag_blur_pcr_data *frag_pcr_data) {
++	VkCommandBuffer cb = pass->command_buffer->vk;
++	float alloc_width = (float)source->alloc_width;
++	float alloc_height = (float)source->alloc_height;
++
++	struct wlr_vk_vert_pcr_data vert_pcr_data = {
++		.uv_off = {
++			(float)uv->x / alloc_width,
++			(float)uv->y / alloc_height,
++		},
++		.uv_size = {
++			(float)uv->width / alloc_width,
++			(float)uv->height / alloc_height,
++		},
++	};
++	encode_proj_matrix(matrix, vert_pcr_data.mat4);
++
++	frag_pcr_data->bounds[0] = ((float)source->x + 0.5f) / alloc_width;
++	frag_pcr_data->bounds[1] = ((float)source->y + 0.5f) / alloc_height;
++	frag_pcr_data->bounds[2] =
++		((float)(source->x + source->width) - 0.5f) / alloc_width;
++	frag_pcr_data->bounds[3] =
++		((float)(source->y + source->height) - 0.5f) / alloc_height;
++	frag_pcr_data->halfpixel[0] = texels / alloc_width;
++	frag_pcr_data->halfpixel[1] = texels / alloc_height;
++
++	bind_pipeline(pass, pipe->vk);
++	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
++		pipe->layout->vk, 0, 1, &source->ds, 0, NULL);
++	vkCmdPushConstants(cb, pipe->layout->vk,
++		VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
++	vkCmdPushConstants(cb, pipe->layout->vk,
++		VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++		sizeof(*frag_pcr_data), frag_pcr_data);
++}
++
++static void blur_scratch_pass(struct wlr_vk_render_pass *pass,
++		const struct wlr_vk_pipeline *pipe, const struct blur_source *source,
++		const struct wlr_vk_blur_level *target, int width, int height,
++		float offset) {
++	VkCommandBuffer cb = pass->command_buffer->vk;
++	bool down = pipe->key.source == WLR_VK_SHADER_SOURCE_BLUR_DOWN;
++	float scale = down ? 2.0f : 0.5f;
++	if (width < target->width) {
++		width++;
++	}
++	if (height < target->height) {
++		height++;
++	}
++
++	vulkan_change_layout(cb, target->image, VK_IMAGE_LAYOUT_UNDEFINED,
++		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
++			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++		VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
++		VK_IMAGE_LAYOUT_GENERAL, VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++		VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
++			VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
++
++	VkRect2D rect = { .extent = { width, height } };
++	VkRenderPassBeginInfo rp_info = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
++		.renderArea = rect,
++		.renderPass = pipe->setup->render_pass,
++		.framebuffer = target->framebuffer,
++	};
++	vkCmdBeginRenderPass(cb, &rp_info, VK_SUBPASS_CONTENTS_INLINE);
++	vkCmdSetViewport(cb, 0, 1, &(VkViewport){
++		.width = width,
++		.height = height,
++		.maxDepth = 1,
++	});
++	vkCmdSetScissor(cb, 0, 1, &rect);
++
++	float matrix[9] = {
++		2, 0, -1,
++		0, 2, -1,
++		0, 0, 1,
++	};
++	struct wlr_fbox uv = {
++		.x = source->x,
++		.y = source->y,
++		.width = width * scale,
++		.height = height * scale,
++	};
++	struct wlr_vk_frag_blur_pcr_data frag_pcr_data = {
++		.offset = offset,
++	};
++	blur_bind_source(pass, pipe, source, matrix, &uv, down ? 1.0f : 0.25f,
++		&frag_pcr_data);
++	vkCmdDraw(cb, 4, 1, 0, 0);
++	vkCmdEndRenderPass(cb);
++}
++
++static void render_pass_resume(struct wlr_vk_render_pass *pass) {
++	VkCommandBuffer cb = pass->command_buffer->vk;
++	int width = pass->render_buffer->wlr_buffer->width;
++	int height = pass->render_buffer->wlr_buffer->height;
++
++	VkRenderPassBeginInfo rp_info = {
++		.sType = VK_STRUCTURE_TYPE_RENDER_PASS_BEGIN_INFO,
++		.renderArea = { .extent = { width, height } },
++		.renderPass = pass->render_setup->render_pass,
++		.framebuffer = pass->render_buffer_out->framebuffer,
++	};
++	vkCmdBeginRenderPass(cb, &rp_info, VK_SUBPASS_CONTENTS_INLINE);
++	vkCmdSetViewport(cb, 0, 1, &(VkViewport){
++		.width = width,
++		.height = height,
++		.maxDepth = 1,
++	});
++	pass->bound_pipeline = VK_NULL_HANDLE;
++}
++
++static void backdrop_blur_area(struct wlr_vk_render_pass *pass,
++		const struct blur_target *target, const pixman_box32_t *area,
++		const pixman_region32_t *clip) {
++	struct wlr_vk_render_buffer *buffer = pass->render_buffer;
++	VkCommandBuffer cb = pass->command_buffer->vk;
++	int fb_width = buffer->wlr_buffer->width;
++	int fb_height = buffer->wlr_buffer->height;
++	const struct wlr_blur_params *params = &target->params;
++	const struct wlr_box *dst_box = target->dst_box;
++
++	struct wlr_box box = {
++		.x = area->x1,
++		.y = area->y1,
++		.width = area->x2 - area->x1,
++		.height = area->y2 - area->y1,
++	};
++	struct wlr_box span = wlr_blur_span(&box, params->reach, fb_width, fb_height);
++	if (span.width <= 0 || span.height <= 0) {
++		return;
++	}
++
++	struct blur_source sources[WLR_BLUR_MAX_PASSES + 1] = {
++		{
++			.ds = buffer->two_pass.blend_sampled_descriptor_set,
++			.x = span.x,
++			.y = span.y,
++			.width = span.width,
++			.height = span.height,
++			.alloc_width = fb_width,
++			.alloc_height = fb_height,
++		},
++	};
++	for (int i = 1; i <= params->passes; i++) {
++		const struct wlr_vk_blur_level *level = &buffer->blur.levels[i - 1];
++		sources[i] = (struct blur_source){
++			.ds = level->ds,
++			.width = (sources[i - 1].width + 1) / 2,
++			.height = (sources[i - 1].height + 1) / 2,
++			.alloc_width = level->width,
++			.alloc_height = level->height,
++		};
++	}
++
++	vkCmdNextSubpass(cb, VK_SUBPASS_CONTENTS_INLINE);
++	vkCmdEndRenderPass(cb);
++
++	for (int i = 1; i <= params->passes; i++) {
++		blur_scratch_pass(pass, i == 1 ? target->encode : target->down,
++			&sources[i - 1], &buffer->blur.levels[i - 1],
++			sources[i].width, sources[i].height, params->offset);
++	}
++	for (int i = params->passes; i > 1; i--) {
++		blur_scratch_pass(pass, target->up, &sources[i],
++			&buffer->blur.levels[i - 2], sources[i - 1].width,
++			sources[i - 1].height, params->offset);
++	}
++
++	vulkan_change_layout(cb, buffer->two_pass.blend_image,
++		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT |
++			VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++		VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT,
++		VK_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL,
++		VK_PIPELINE_STAGE_COLOR_ATTACHMENT_OUTPUT_BIT,
++		VK_ACCESS_COLOR_ATTACHMENT_READ_BIT |
++			VK_ACCESS_COLOR_ATTACHMENT_WRITE_BIT);
++	render_pass_resume(pass);
++
++	float proj[9], matrix[9];
++	wlr_matrix_identity(proj);
++	wlr_matrix_project_box(matrix, dst_box, WL_OUTPUT_TRANSFORM_NORMAL, proj);
++	wlr_matrix_multiply(matrix, pass->projection, matrix);
++
++	struct wlr_fbox uv = {
++		.x = (dst_box->x - span.x) / 2.0,
++		.y = (dst_box->y - span.y) / 2.0,
++		.width = dst_box->width / 2.0,
++		.height = dst_box->height / 2.0,
++	};
++	const struct wlr_box *corner_box = target->corner_box;
++	struct wlr_vk_frag_blur_pcr_data frag_pcr_data = {
++		.offset = params->offset,
++		.alpha = target->alpha > 1.0f ? 1.0f : target->alpha,
++		.corner_center = {
++			(float)corner_box->x + (float)corner_box->width / 2.0f,
++			(float)corner_box->y + (float)corner_box->height / 2.0f,
++		},
++		.corner_half_size = {
++			(float)corner_box->width / 2.0f,
++			(float)corner_box->height / 2.0f,
++		},
++		.corner_radius = target->corner_radius,
++	};
++	blur_bind_source(pass, target->finish, &sources[1], matrix, &uv, 0.25f,
++		&frag_pcr_data);
++
++	int rects_len;
++	const pixman_box32_t *rects = pixman_region32_rectangles(clip, &rects_len);
++	for (int i = 0; i < rects_len; i++) {
++		VkRect2D rect;
++		convert_pixman_box_to_vk_rect(&rects[i], &rect);
++		vkCmdSetScissor(cb, 0, 1, &rect);
++		vkCmdDraw(cb, 4, 1, 0, 0);
++		rect_union_add(&pass->updated_region, rects[i]);
++	}
++}
++
++static bool blur_target_init_pipelines(struct wlr_vk_render_pass *pass,
++		struct blur_target *target) {
++	if (!vulkan_render_buffer_blur_ensure(pass->render_buffer)) {
++		return false;
++	}
++
++	struct wlr_vk_render_format_setup *scratch =
++		pass->render_buffer->blur.render_setup;
++	target->encode = setup_get_or_create_pipeline(scratch,
++		&(struct wlr_vk_pipeline_key){
++			.source = WLR_VK_SHADER_SOURCE_BLUR_DOWN,
++			.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
++			.blur_encode = true,
++		});
++	target->down = setup_get_or_create_pipeline(scratch,
++		&(struct wlr_vk_pipeline_key){
++			.source = WLR_VK_SHADER_SOURCE_BLUR_DOWN,
++			.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
++		});
++	target->up = setup_get_or_create_pipeline(scratch,
++		&(struct wlr_vk_pipeline_key){
++			.source = WLR_VK_SHADER_SOURCE_BLUR_UP,
++			.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
++		});
++	target->finish = setup_get_or_create_pipeline(pass->render_setup,
++		&(struct wlr_vk_pipeline_key){
++			.source = WLR_VK_SHADER_SOURCE_BLUR_FINISH,
++		});
++	return target->encode != NULL && target->down != NULL &&
++		target->up != NULL && target->finish != NULL;
++}
++
++static void backdrop_blur(struct wlr_vk_render_pass *pass,
++		const struct wlr_box *dst_box, const pixman_region32_t *clip,
++		float radius, float alpha, float corner_radius,
++		const struct wlr_box *corner_box) {
++	int fb_width = pass->render_buffer->wlr_buffer->width;
++	int fb_height = pass->render_buffer->wlr_buffer->height;
++
++	struct blur_target target = {
++		.dst_box = dst_box,
++		.corner_box = corner_box,
++		.corner_radius = corner_radius,
++		.alpha = alpha,
++		.params = wlr_blur_params_for_radius(radius),
++	};
++	if (!pass->two_pass || target.params.passes == 0 || !(alpha > 0.0f)) {
++		return;
++	}
++
++	pixman_region32_t region;
++	pixman_region32_init_rect(&region, dst_box->x, dst_box->y,
++		(unsigned int)dst_box->width, (unsigned int)dst_box->height);
++	pixman_region32_intersect_rect(&region, &region, 0, 0,
++		(unsigned int)fb_width, (unsigned int)fb_height);
++	if (clip != NULL) {
++		pixman_region32_intersect(&region, &region, clip);
++	}
++	if (!pixman_region32_not_empty(&region) ||
++			!blur_target_init_pipelines(pass, &target)) {
++		pixman_region32_fini(&region);
++		return;
++	}
++
++	int rects_len = 0;
++	const pixman_box32_t *rects = pixman_region32_rectangles(&region, &rects_len);
++	const pixman_box32_t *extents = pixman_region32_extents(&region);
++	int64_t rects_cost = 0;
++	for (int i = 0; i < rects_len; i++) {
++		rects_cost += wlr_blur_span_cost(&rects[i], target.params.reach,
++			fb_width, fb_height);
++	}
++
++	if (rects_len > 1 && rects_len <= 16 &&
++			rects_cost < wlr_blur_span_cost(extents, target.params.reach,
++				fb_width, fb_height) &&
++			wlr_blur_spans_disjoint(rects, rects_len, target.params.reach)) {
++		for (int i = 0; i < rects_len; i++) {
++			pixman_region32_t piece;
++			pixman_region32_init_rect(&piece, rects[i].x1, rects[i].y1,
++				(unsigned int)(rects[i].x2 - rects[i].x1),
++				(unsigned int)(rects[i].y2 - rects[i].y1));
++			backdrop_blur_area(pass, &target, &rects[i], &piece);
++			pixman_region32_fini(&piece);
++		}
++	} else {
++		backdrop_blur_area(pass, &target, extents, &region);
++	}
++
++	pixman_region32_fini(&region);
++}
++
+ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 		const struct wlr_render_texture_options *options) {
+ 	struct wlr_vk_render_pass *pass = get_render_pass(wlr_pass);
+@@ -810,6 +1172,11 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_box dst_box;
+ 	wlr_render_texture_options_get_dst_box(options, &dst_box);
+ 	float alpha = wlr_render_texture_options_get_alpha(options);
++	float corner_radius = options->corner_radius != NULL ?
++		*options->corner_radius : 0.0f;
++	bool rounded = corner_radius > 0.0f;
++	const struct wlr_box *corner_box = options->corner_box != NULL ?
++		options->corner_box : &dst_box;
+ 
+ 	float proj[9], matrix[9];
+ 	wlr_matrix_identity(proj);
+@@ -882,8 +1249,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 				.filter_mode = options->filter_mode,
+ 			},
+ 			.texture_transform = tex_transform,
+-			.blend_mode = !texture->has_alpha && alpha == 1.0 ?
++			.blend_mode = !texture->has_alpha && alpha == 1.0 && !rounded ?
+ 				WLR_RENDER_BLEND_MODE_NONE : options->blend_mode,
++			.rounded = rounded,
+ 		});
+ 	if (!pipe) {
+ 		pass->failed = true;
+@@ -916,9 +1284,30 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_vk_frag_texture_pcr_data frag_pcr_data = {
+ 		.alpha = alpha,
+ 		.luminance_multiplier = luminance_multiplier,
++		.corner_center = {
++			(float)corner_box->x + (float)corner_box->width / 2.0f,
++			(float)corner_box->y + (float)corner_box->height / 2.0f,
++		},
++		.corner_half_size = {
++			(float)corner_box->width / 2.0f,
++			(float)corner_box->height / 2.0f,
++		},
++		.corner_radius = corner_radius,
+ 	};
+ 	encode_color_matrix(color_matrix, frag_pcr_data.matrix);
+ 
++	float blur = options->backdrop_blur != NULL ?
++		*options->backdrop_blur : 0.0f;
++	if (blur > 0.0f) {
++		backdrop_blur(pass, &dst_box,
++			options->backdrop_blur_clip != NULL ?
++				options->backdrop_blur_clip : options->clip,
++			blur,
++			options->backdrop_blur_alpha != NULL ?
++				*options->backdrop_blur_alpha : 1.0f,
++			corner_radius, corner_box);
++	}
++
+ 	bind_pipeline(pass, pipe->vk);
+ 
+ 	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
+index da17a470..9c5c3864 100644
+--- a/render/vulkan/renderer.c
++++ b/render/vulkan/renderer.c
+@@ -26,6 +26,9 @@
+ #include "render/vulkan/shaders/texture.frag.h"
+ #include "render/vulkan/shaders/quad.frag.h"
+ #include "render/vulkan/shaders/output.frag.h"
++#include "render/vulkan/shaders/blur_down.frag.h"
++#include "render/vulkan/shaders/blur_up.frag.h"
++#include "render/vulkan/shaders/blur_finish.frag.h"
+ #include "types/wlr_buffer.h"
+ #include "util/time.h"
+ 
+@@ -220,7 +223,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+ 	// simple greedy allocation algorithm - should be enough for this usecase
+ 	// since all allocations are freed together after the frame
+ 	struct wlr_vk_shared_buffer *buf;
+-	wl_list_for_each_reverse(buf, &r->stage.buffers, link) {
++	struct wlr_vk_shared_buffer *best = NULL;
++	VkDeviceSize best_start = 0u;
++	wl_list_for_each(buf, &r->stage.buffers, link) {
+ 		VkDeviceSize start = 0u;
+ 		if (buf->allocs.size > 0) {
+ 			const struct wlr_vk_allocation *allocs = buf->allocs.data;
+@@ -234,22 +239,29 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+ 		// ensure the proposed start is a multiple of alignment
+ 		start += alignment - 1 - ((start + alignment - 1) % alignment);
+ 
+-		if (buf->buf_size - start < size) {
++		if (start > buf->buf_size || buf->buf_size - start < size) {
+ 			continue;
+ 		}
+ 
+-		struct wlr_vk_allocation *a = wl_array_add(&buf->allocs, sizeof(*a));
++		if (best == NULL || buf->buf_size - start < best->buf_size - best_start) {
++			best = buf;
++			best_start = start;
++		}
++	}
++
++	if (best != NULL) {
++		struct wlr_vk_allocation *a = wl_array_add(&best->allocs, sizeof(*a));
+ 		if (a == NULL) {
+ 			wlr_log_errno(WLR_ERROR, "Allocation failed");
+ 			goto error_alloc;
+ 		}
+ 
+ 		*a = (struct wlr_vk_allocation){
+-			.start = start,
++			.start = best_start,
+ 			.size = size,
+ 		};
+ 		return (struct wlr_vk_buffer_span) {
+-			.buffer = buf,
++			.buffer = best,
+ 			.alloc = *a,
+ 		};
+ 	}
+@@ -262,16 +274,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+ 	}
+ 
+ 	// we didn't find a free buffer - create one
+-	// size = clamp(max(size * 2, prev_size * 2), min_size, max_size)
++	// size = clamp(size * 2, min_size, max_size)
+ 	VkDeviceSize bsize = size * 2;
+ 	bsize = bsize < min_stage_size ? min_stage_size : bsize;
+-	if (!wl_list_empty(&r->stage.buffers)) {
+-		struct wl_list *last_link = r->stage.buffers.prev;
+-		struct wlr_vk_shared_buffer *prev = wl_container_of(
+-			last_link, prev, link);
+-		VkDeviceSize last_size = 2 * prev->buf_size;
+-		bsize = bsize < last_size ? last_size : bsize;
+-	}
+ 
+ 	if (bsize > max_stage_size) {
+ 		wlr_log(WLR_INFO, "vulkan stage buffers have reached max size");
+@@ -612,6 +617,22 @@ static void finish_render_buffer_out(struct wlr_vk_render_buffer_out *out,
+ 	vkDestroyImageView(dev, out->image_view, NULL);
+ }
+ 
++static void finish_render_buffer_blur(struct wlr_vk_render_buffer *buffer) {
++	VkDevice dev = buffer->renderer->dev->dev;
++	for (size_t i = 0; i < WLR_BLUR_MAX_PASSES; i++) {
++		struct wlr_vk_blur_level *level = &buffer->blur.levels[i];
++		vkDestroyFramebuffer(dev, level->framebuffer, NULL);
++		vkDestroyImageView(dev, level->image_view, NULL);
++		vkDestroyImage(dev, level->image, NULL);
++		vkFreeMemory(dev, level->memory, NULL);
++		if (level->ds_pool != NULL) {
++			vulkan_free_ds(buffer->renderer, level->ds_pool, level->ds);
++		}
++		*level = (struct wlr_vk_blur_level){0};
++	}
++	buffer->blur.render_setup = NULL;
++}
++
+ static void destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
+ 	wl_list_remove(&buffer->link);
+ 	wlr_addon_finish(&buffer->addon);
+@@ -636,6 +657,11 @@ static void destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
+ 		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_attachment_pool,
+ 			buffer->two_pass.blend_descriptor_set);
+ 	}
++	if (buffer->two_pass.blend_sampled_pool) {
++		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_sampled_pool,
++			buffer->two_pass.blend_sampled_descriptor_set);
++	}
++	finish_render_buffer_blur(buffer);
+ 
+ 	vkDestroyImage(dev, buffer->image, NULL);
+ 	for (size_t i = 0u; i < buffer->mem_count; ++i) {
+@@ -655,6 +681,36 @@ static struct wlr_addon_interface render_buffer_addon_impl = {
+ 	.destroy = handle_render_buffer_destroy,
+ };
+ 
++static struct wlr_vk_descriptor_pool *alloc_sampled_ds(
++		struct wlr_vk_renderer *renderer, VkImageView view,
++		VkImageLayout layout, VkDescriptorSet *ds) {
++	struct wlr_vk_pipeline_layout *pipeline_layout = get_or_create_pipeline_layout(
++		renderer, &(struct wlr_vk_pipeline_layout_key){0});
++	if (pipeline_layout == NULL) {
++		return NULL;
++	}
++
++	struct wlr_vk_descriptor_pool *pool = vulkan_alloc_texture_ds(renderer,
++		pipeline_layout->ds, ds);
++	if (pool == NULL) {
++		return NULL;
++	}
++
++	VkDescriptorImageInfo image_info = {
++		.imageView = view,
++		.imageLayout = layout,
++	};
++	VkWriteDescriptorSet ds_write = {
++		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
++		.descriptorCount = 1,
++		.descriptorType = VK_DESCRIPTOR_TYPE_COMBINED_IMAGE_SAMPLER,
++		.dstSet = *ds,
++		.pImageInfo = &image_info,
++	};
++	vkUpdateDescriptorSets(renderer->dev->dev, 1, &ds_write, 0, NULL);
++	return pool;
++}
++
+ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+ 		const struct wlr_dmabuf_attributes *dmabuf) {
+ 	struct wlr_vk_renderer *renderer = buffer->renderer;
+@@ -708,7 +764,8 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+ 		.tiling = VK_IMAGE_TILING_OPTIMAL,
+ 		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
+ 		.extent = (VkExtent3D) { dmabuf->width, dmabuf->height, 1 },
+-		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT,
++		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_INPUT_ATTACHMENT_BIT |
++			VK_IMAGE_USAGE_SAMPLED_BIT,
+ 	};
+ 
+ 	res = vkCreateImage(dev, &img_info, NULL, &buffer->two_pass.blend_image);
+@@ -791,6 +848,15 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+ 	};
+ 	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
+ 
++	buffer->two_pass.blend_sampled_pool = alloc_sampled_ds(renderer,
++		buffer->two_pass.blend_image_view,
++		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++		&buffer->two_pass.blend_sampled_descriptor_set);
++	if (!buffer->two_pass.blend_sampled_pool) {
++		wlr_log(WLR_ERROR, "failed to allocate descriptor");
++		goto error;
++	}
++
+ 	VkImageView attachments[] = {
+ 		buffer->two_pass.blend_image_view,
+ 		buffer->two_pass.out.image_view,
+@@ -898,6 +964,130 @@ error:
+ 	return false;
+ }
+ 
++static bool init_blur_level(struct wlr_vk_renderer *renderer,
++		VkRenderPass render_pass, struct wlr_vk_blur_level *level,
++		int width, int height) {
++	VkDevice dev = renderer->dev->dev;
++	VkResult res;
++
++	level->width = width;
++	level->height = height;
++
++	VkImageCreateInfo img_info = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_CREATE_INFO,
++		.imageType = VK_IMAGE_TYPE_2D,
++		.format = VK_FORMAT_R16G16B16A16_SFLOAT,
++		.mipLevels = 1,
++		.arrayLayers = 1,
++		.samples = VK_SAMPLE_COUNT_1_BIT,
++		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++		.tiling = VK_IMAGE_TILING_OPTIMAL,
++		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
++		.extent = (VkExtent3D) { width, height, 1 },
++		.usage = VK_IMAGE_USAGE_COLOR_ATTACHMENT_BIT | VK_IMAGE_USAGE_SAMPLED_BIT,
++	};
++	res = vkCreateImage(dev, &img_info, NULL, &level->image);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateImage failed", res);
++		return false;
++	}
++
++	VkMemoryRequirements mem_reqs;
++	vkGetImageMemoryRequirements(dev, level->image, &mem_reqs);
++	int mem_type_index = vulkan_find_mem_type(renderer->dev,
++		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, mem_reqs.memoryTypeBits);
++	if (mem_type_index == -1) {
++		wlr_log(WLR_ERROR, "failed to find suitable vulkan memory type");
++		return false;
++	}
++
++	VkMemoryAllocateInfo mem_info = {
++		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++		.allocationSize = mem_reqs.size,
++		.memoryTypeIndex = mem_type_index,
++	};
++	res = vkAllocateMemory(dev, &mem_info, NULL, &level->memory);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkAllocateMemory failed", res);
++		return false;
++	}
++
++	res = vkBindImageMemory(dev, level->image, level->memory, 0);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkBindImageMemory failed", res);
++		return false;
++	}
++
++	VkImageViewCreateInfo view_info = {
++		.sType = VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO,
++		.image = level->image,
++		.viewType = VK_IMAGE_VIEW_TYPE_2D,
++		.format = img_info.format,
++		.subresourceRange = {
++			.aspectMask = VK_IMAGE_ASPECT_COLOR_BIT,
++			.levelCount = 1,
++			.layerCount = 1,
++		},
++	};
++	res = vkCreateImageView(dev, &view_info, NULL, &level->image_view);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateImageView failed", res);
++		return false;
++	}
++
++	VkFramebufferCreateInfo fb_info = {
++		.sType = VK_STRUCTURE_TYPE_FRAMEBUFFER_CREATE_INFO,
++		.attachmentCount = 1,
++		.pAttachments = &level->image_view,
++		.width = width,
++		.height = height,
++		.layers = 1,
++		.renderPass = render_pass,
++	};
++	res = vkCreateFramebuffer(dev, &fb_info, NULL, &level->framebuffer);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateFramebuffer", res);
++		return false;
++	}
++
++	level->ds_pool = alloc_sampled_ds(renderer, level->image_view,
++		VK_IMAGE_LAYOUT_GENERAL, &level->ds);
++	if (level->ds_pool == NULL) {
++		wlr_log(WLR_ERROR, "failed to allocate descriptor");
++		return false;
++	}
++
++	return true;
++}
++
++bool vulkan_render_buffer_blur_ensure(struct wlr_vk_render_buffer *buffer) {
++	if (buffer->blur.render_setup != NULL) {
++		return true;
++	}
++
++	struct wlr_vk_render_format_setup *setup = find_or_create_render_setup(
++		buffer->renderer, vulkan_get_format_from_drm(DRM_FORMAT_ABGR16161616F),
++		false, false);
++	if (setup == NULL) {
++		return false;
++	}
++
++	int width = buffer->wlr_buffer->width;
++	int height = buffer->wlr_buffer->height;
++	for (size_t i = 0; i < WLR_BLUR_MAX_PASSES; i++) {
++		width = (width + 1) / 2;
++		height = (height + 1) / 2;
++		if (!init_blur_level(buffer->renderer, setup->render_pass,
++				&buffer->blur.levels[i], width, height)) {
++			finish_render_buffer_blur(buffer);
++			return false;
++		}
++	}
++
++	buffer->blur.render_setup = setup;
++	return true;
++}
++
+ static struct wlr_vk_render_buffer *create_render_buffer(
+ 		struct wlr_vk_renderer *renderer, struct wlr_buffer *wlr_buffer) {
+ 	struct wlr_vk_render_buffer *buffer = calloc(1, sizeof(*buffer));
+@@ -1181,6 +1371,9 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+ 	vkDestroyShaderModule(dev->dev, renderer->tex_frag_module, NULL);
+ 	vkDestroyShaderModule(dev->dev, renderer->quad_frag_module, NULL);
+ 	vkDestroyShaderModule(dev->dev, renderer->output_module, NULL);
++	vkDestroyShaderModule(dev->dev, renderer->blur_down_module, NULL);
++	vkDestroyShaderModule(dev->dev, renderer->blur_up_module, NULL);
++	vkDestroyShaderModule(dev->dev, renderer->blur_finish_module, NULL);
+ 
+ 	struct wlr_vk_pipeline_layout *pipeline_layout, *pipeline_layout_tmp;
+ 	wl_list_for_each_safe(pipeline_layout, pipeline_layout_tmp,
+@@ -1494,6 +1687,13 @@ static const struct wlr_renderer_impl renderer_impl = {
+ 	.begin_buffer_pass = vulkan_begin_buffer_pass,
+ };
+ 
++static_assert(sizeof(struct wlr_vk_frag_quad_pcr_data) <=
++	sizeof(struct wlr_vk_frag_texture_pcr_data),
++	"Expected wlr_vk_frag_quad_pcr_data to fit the texture push constant range");
++static_assert(sizeof(struct wlr_vk_frag_blur_pcr_data) <=
++	sizeof(struct wlr_vk_frag_texture_pcr_data),
++	"Expected wlr_vk_frag_blur_pcr_data to fit the texture push constant range");
++
+ // Initializes the VkDescriptorSetLayout and VkPipelineLayout needed
+ // for the texture rendering pipeline using the given VkSampler.
+ static bool init_tex_layouts(struct wlr_vk_renderer *renderer,
+@@ -1684,6 +1884,14 @@ static bool pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
+ 		return false;
+ 	}
+ 
++	if (a->rounded != b->rounded) {
++		return false;
++	}
++
++	if (a->blur_encode != b->blur_encode) {
++		return false;
++	}
++
+ 	if (a->source == WLR_VK_SHADER_SOURCE_TEXTURE &&
+ 			a->texture_transform != b->texture_transform) {
+ 		return false;
+@@ -1724,19 +1932,52 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+ 	VkResult res;
+ 	VkDevice dev = renderer->dev->dev;
+ 
+-	uint32_t color_transform_type = key->texture_transform;
++	uint32_t spec_data[] = { key->texture_transform, key->rounded, key->blur_encode };
+ 
+-	VkSpecializationMapEntry spec_entry = {
+-		.constantID = 0,
+-		.offset = 0,
+-		.size = sizeof(uint32_t),
++	VkSpecializationMapEntry spec_entries[] = {
++		{
++			.constantID = 0,
++			.offset = 0,
++			.size = sizeof(uint32_t),
++		},
++		{
++			.constantID = 1,
++			.offset = sizeof(uint32_t),
++			.size = sizeof(VkBool32),
++		},
+ 	};
+ 
+ 	VkSpecializationInfo specialization = {
++		.mapEntryCount = sizeof(spec_entries) / sizeof(spec_entries[0]),
++		.pMapEntries = spec_entries,
++		.dataSize = sizeof(spec_data),
++		.pData = spec_data,
++	};
++
++	VkSpecializationMapEntry quad_spec_entry = {
++		.constantID = 0,
++		.offset = sizeof(uint32_t),
++		.size = sizeof(VkBool32),
++	};
++
++	VkSpecializationInfo quad_specialization = {
+ 		.mapEntryCount = 1,
+-		.pMapEntries = &spec_entry,
+-		.dataSize = sizeof(uint32_t),
+-		.pData = &color_transform_type,
++		.pMapEntries = &quad_spec_entry,
++		.dataSize = sizeof(spec_data),
++		.pData = spec_data,
++	};
++
++	VkSpecializationMapEntry blur_spec_entry = {
++		.constantID = 0,
++		.offset = 2 * sizeof(uint32_t),
++		.size = sizeof(VkBool32),
++	};
++
++	VkSpecializationInfo blur_specialization = {
++		.mapEntryCount = 1,
++		.pMapEntries = &blur_spec_entry,
++		.dataSize = sizeof(spec_data),
++		.pData = spec_data,
+ 	};
+ 
+ 	VkPipelineShaderStageCreateInfo stages[2];
+@@ -1754,6 +1995,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+ 			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
+ 			.module = renderer->quad_frag_module,
+ 			.pName = "main",
++			.pSpecializationInfo = &quad_specialization,
+ 		};
+ 		break;
+ 	case WLR_VK_SHADER_SOURCE_TEXTURE:
+@@ -1765,6 +2007,31 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+ 			.pSpecializationInfo = &specialization,
+ 		};
+ 		break;
++	case WLR_VK_SHADER_SOURCE_BLUR_DOWN:
++		stages[1] = (VkPipelineShaderStageCreateInfo) {
++			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
++			.module = renderer->blur_down_module,
++			.pName = "main",
++			.pSpecializationInfo = &blur_specialization,
++		};
++		break;
++	case WLR_VK_SHADER_SOURCE_BLUR_UP:
++		stages[1] = (VkPipelineShaderStageCreateInfo) {
++			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
++			.module = renderer->blur_up_module,
++			.pName = "main",
++		};
++		break;
++	case WLR_VK_SHADER_SOURCE_BLUR_FINISH:
++		stages[1] = (VkPipelineShaderStageCreateInfo) {
++			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
++			.module = renderer->blur_finish_module,
++			.pName = "main",
++		};
++		break;
+ 	}
+ 
+ 	VkPipelineInputAssemblyStateCreateInfo assembly = {
+@@ -2244,6 +2511,28 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
+ 		return false;
+ 	}
+ 
++	const struct {
++		const uint32_t *code;
++		size_t size;
++		VkShaderModule *module;
++	} blur_shaders[] = {
++		{ blur_down_frag_data, sizeof(blur_down_frag_data), &renderer->blur_down_module },
++		{ blur_up_frag_data, sizeof(blur_up_frag_data), &renderer->blur_up_module },
++		{ blur_finish_frag_data, sizeof(blur_finish_frag_data), &renderer->blur_finish_module },
++	};
++	for (size_t i = 0; i < sizeof(blur_shaders) / sizeof(blur_shaders[0]); i++) {
++		sinfo = (VkShaderModuleCreateInfo){
++			.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
++			.codeSize = blur_shaders[i].size,
++			.pCode = blur_shaders[i].code,
++		};
++		res = vkCreateShaderModule(dev, &sinfo, NULL, blur_shaders[i].module);
++		if (res != VK_SUCCESS) {
++			wlr_vk_error("Failed to create blur fragment shader module", res);
++			return false;
++		}
++	}
++
+ 	return true;
+ }
+ 
+@@ -2626,6 +2915,43 @@ error:
+ 	return NULL;
+ }
+ 
++void wlr_vk_renderer_release_staging(struct wlr_renderer *wlr_renderer) {
++	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
++
++	if (renderer->stage.cb != NULL && !vulkan_submit_stage_wait(renderer)) {
++		return;
++	}
++
++	uint64_t current_point;
++	VkResult res = renderer->dev->api.vkGetSemaphoreCounterValueKHR(renderer->dev->dev,
++		renderer->timeline_semaphore, &current_point);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkGetSemaphoreCounterValueKHR", res);
++		return;
++	}
++
++	int64_t now = get_current_time_msec();
++	for (size_t i = 0; i < VULKAN_COMMAND_BUFFERS_CAP; i++) {
++		struct wlr_vk_command_buffer *cb = &renderer->command_buffers[i];
++		if (cb->vk != VK_NULL_HANDLE && !cb->recording &&
++				cb->timeline_point <= current_point) {
++			release_command_buffer_resources(cb, renderer, now);
++		}
++	}
++
++	struct wlr_vk_shared_buffer *buf, *buf_tmp;
++	wl_list_for_each_safe(buf, buf_tmp, &renderer->stage.buffers, link) {
++		buf->allocs.size = 0;
++		shared_buffer_destroy(renderer, buf);
++	}
++
++	if (renderer->read_pixels_cache.initialized) {
++		vkDestroyImage(renderer->dev->dev, renderer->read_pixels_cache.dst_image, NULL);
++		vkFreeMemory(renderer->dev->dev, renderer->read_pixels_cache.dst_img_memory, NULL);
++		renderer->read_pixels_cache.initialized = false;
++	}
++}
++
+ VkInstance wlr_vk_renderer_get_instance(struct wlr_renderer *renderer) {
+ 	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
+ 	return vk_renderer->dev->instance->instance;
+diff --git a/render/vulkan/shaders/blur_down.frag b/render/vulkan/shaders/blur_down.frag
+new file mode 100644
+index 00000000..ae85c059
+--- /dev/null
++++ b/render/vulkan/shaders/blur_down.frag
+@@ -0,0 +1,45 @@
++#version 450
++
++layout(set = 0, binding = 0) uniform sampler2D tex;
++
++layout(location = 0) in vec2 uv;
++layout(location = 0) out vec4 out_color;
++
++layout(push_constant) uniform UBO {
++	layout(offset = 80) vec4 bounds;
++	vec2 halfpixel;
++	float offset;
++} data;
++
++layout(constant_id = 0) const bool ENCODE = false;
++
++vec4 encoded_texel(ivec2 p) {
++	vec2 size = vec2(textureSize(tex, 0));
++	ivec2 lo = ivec2(data.bounds.xy * size);
++	ivec2 hi = ivec2(data.bounds.zw * size);
++	vec4 color = texelFetch(tex, clamp(p, lo, hi), 0);
++	return vec4(pow(max(color.rgb, vec3(0)), vec3(1.0 / 2.2)), color.a);
++}
++
++vec4 sample_at(vec2 p) {
++	p = clamp(p, data.bounds.xy, data.bounds.zw);
++	if (!ENCODE) {
++		return textureLod(tex, p, 0);
++	}
++	vec2 t = p * vec2(textureSize(tex, 0)) - 0.5;
++	ivec2 i = ivec2(floor(t));
++	vec2 f = fract(t);
++	return mix(mix(encoded_texel(i), encoded_texel(i + ivec2(1, 0)), f.x),
++		mix(encoded_texel(i + ivec2(0, 1)), encoded_texel(i + ivec2(1, 1)), f.x),
++		f.y);
++}
++
++void main() {
++	vec2 d = data.halfpixel * data.offset;
++	vec4 sum = sample_at(uv) * 4.0;
++	sum += sample_at(uv - d);
++	sum += sample_at(uv + d);
++	sum += sample_at(uv + vec2(d.x, -d.y));
++	sum += sample_at(uv - vec2(d.x, -d.y));
++	out_color = sum / 8.0;
++}
+diff --git a/render/vulkan/shaders/blur_finish.frag b/render/vulkan/shaders/blur_finish.frag
+new file mode 100644
+index 00000000..d00a46bd
+--- /dev/null
++++ b/render/vulkan/shaders/blur_finish.frag
+@@ -0,0 +1,47 @@
++#version 450
++
++layout(set = 0, binding = 0) uniform sampler2D tex;
++
++layout(location = 0) in vec2 uv;
++layout(location = 0) out vec4 out_color;
++
++layout(push_constant) uniform UBO {
++	layout(offset = 80) vec4 bounds;
++	vec2 halfpixel;
++	float offset;
++	float alpha;
++	vec2 corner_center;
++	vec2 corner_half_size;
++	float corner_radius;
++} data;
++
++vec4 sample_at(vec2 p) {
++	return textureLod(tex, clamp(p, data.bounds.xy, data.bounds.zw), 0);
++}
++
++float rounded_box(vec2 p, vec2 b, float r) {
++	vec2 q = abs(p) - b + r;
++	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
++}
++
++void main() {
++	vec2 d = data.halfpixel * data.offset;
++	vec4 sum = sample_at(uv + vec2(-d.x * 2.0, 0.0));
++	sum += sample_at(uv + vec2(-d.x, d.y)) * 2.0;
++	sum += sample_at(uv + vec2(0.0, d.y * 2.0));
++	sum += sample_at(uv + vec2(d.x, d.y)) * 2.0;
++	sum += sample_at(uv + vec2(d.x * 2.0, 0.0));
++	sum += sample_at(uv + vec2(d.x, -d.y)) * 2.0;
++	sum += sample_at(uv + vec2(0.0, -d.y * 2.0));
++	sum += sample_at(uv + vec2(-d.x, -d.y)) * 2.0;
++
++	float a = data.alpha;
++	if (data.corner_radius > 0.0) {
++		vec2 p = gl_FragCoord.xy - data.corner_center;
++		a *= clamp(0.5 - rounded_box(p, data.corner_half_size,
++			data.corner_radius), 0.0, 1.0);
++	}
++
++	vec3 rgb = pow(max(sum.rgb / 12.0, vec3(0)), vec3(2.2));
++	out_color = vec4(rgb * a, a);
++}
+diff --git a/render/vulkan/shaders/blur_up.frag b/render/vulkan/shaders/blur_up.frag
+new file mode 100644
+index 00000000..98005184
+--- /dev/null
++++ b/render/vulkan/shaders/blur_up.frag
+@@ -0,0 +1,29 @@
++#version 450
++
++layout(set = 0, binding = 0) uniform sampler2D tex;
++
++layout(location = 0) in vec2 uv;
++layout(location = 0) out vec4 out_color;
++
++layout(push_constant) uniform UBO {
++	layout(offset = 80) vec4 bounds;
++	vec2 halfpixel;
++	float offset;
++} data;
++
++vec4 sample_at(vec2 p) {
++	return textureLod(tex, clamp(p, data.bounds.xy, data.bounds.zw), 0);
++}
++
++void main() {
++	vec2 d = data.halfpixel * data.offset;
++	vec4 sum = sample_at(uv + vec2(-d.x * 2.0, 0.0));
++	sum += sample_at(uv + vec2(-d.x, d.y)) * 2.0;
++	sum += sample_at(uv + vec2(0.0, d.y * 2.0));
++	sum += sample_at(uv + vec2(d.x, d.y)) * 2.0;
++	sum += sample_at(uv + vec2(d.x * 2.0, 0.0));
++	sum += sample_at(uv + vec2(d.x, -d.y)) * 2.0;
++	sum += sample_at(uv + vec2(0.0, -d.y * 2.0));
++	sum += sample_at(uv + vec2(-d.x, -d.y)) * 2.0;
++	out_color = vec4(sum.rgb / 12.0, 1.0);
++}
+diff --git a/render/vulkan/shaders/meson.build b/render/vulkan/shaders/meson.build
+index 50f4a1f0..c365dbd8 100644
+--- a/render/vulkan/shaders/meson.build
++++ b/render/vulkan/shaders/meson.build
+@@ -3,6 +3,9 @@ vulkan_shaders_src = [
+ 	'texture.frag',
+ 	'quad.frag',
+ 	'output.frag',
++	'blur_down.frag',
++	'blur_up.frag',
++	'blur_finish.frag',
+ ]
+ 
+ vulkan_shaders = []
+diff --git a/render/vulkan/shaders/quad.frag b/render/vulkan/shaders/quad.frag
+index affd1f11..ed61a860 100644
+--- a/render/vulkan/shaders/quad.frag
++++ b/render/vulkan/shaders/quad.frag
+@@ -3,8 +3,35 @@
+ layout(location = 0) out vec4 out_color;
+ layout(push_constant) uniform UBO {
+ 	layout(offset = 80) vec4 color;
++	vec2 corner_center;
++	vec2 corner_half_size;
++	float corner_radius;
++	float border_thickness;
+ } data;
+ 
++layout(constant_id = 0) const bool ROUNDED = false;
++
++float rounded_box(vec2 p, vec2 b, float r) {
++	vec2 q = abs(p) - b + r;
++	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
++}
++
+ void main() {
+-	out_color = data.color;
++	if (!ROUNDED) {
++		out_color = data.color;
++		return;
++	}
++
++	vec2 p = gl_FragCoord.xy - data.corner_center;
++	float coverage = clamp(0.5 - rounded_box(p, data.corner_half_size,
++		data.corner_radius), 0.0, 1.0);
++
++	if (data.border_thickness > 0.0) {
++		vec2 inner_half = data.corner_half_size - vec2(data.border_thickness);
++		float inner_radius = max(data.corner_radius - data.border_thickness, 0.0);
++		coverage *= clamp(0.5 + rounded_box(p, inner_half, inner_radius),
++			0.0, 1.0);
++	}
++
++	out_color = data.color * coverage;
+ }
+diff --git a/render/vulkan/shaders/texture.frag b/render/vulkan/shaders/texture.frag
+index 3ec97423..dd83caff 100644
+--- a/render/vulkan/shaders/texture.frag
++++ b/render/vulkan/shaders/texture.frag
+@@ -10,9 +10,13 @@ layout(push_constant, row_major) uniform UBO {
+ 	layout(offset = 80) mat4 matrix;
+ 	float alpha;
+ 	float luminance_multiplier;
++	vec2 corner_center;
++	vec2 corner_half_size;
++	float corner_radius;
+ } data;
+ 
+ layout (constant_id = 0) const int TEXTURE_TRANSFORM = 0;
++layout (constant_id = 1) const bool ROUNDED = false;
+ 
+ // Matches enum wlr_vk_texture_transform
+ #define TEXTURE_TRANSFORM_IDENTITY 0
+@@ -57,6 +61,11 @@ vec3 bt1886_color_to_linear(vec3 color) {
+ 	return (L - Lmin) / (Lmax - Lmin);
+ }
+ 
++float rounded_box(vec2 p, vec2 b, float r) {
++	vec2 q = abs(p) - b + r;
++	return min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;
++}
++
+ void main() {
+ 	vec4 in_color = textureLod(tex, uv, 0);
+ 
+@@ -90,4 +99,10 @@ void main() {
+ 	out_color = vec4(rgb * alpha, alpha);
+ 
+ 	out_color *= data.alpha;
++
++	if (ROUNDED) {
++		vec2 p = gl_FragCoord.xy - data.corner_center;
++		out_color *= clamp(0.5 - rounded_box(p, data.corner_half_size,
++			data.corner_radius), 0.0, 1.0);
++	}
+ }
+diff --git a/types/output/cursor.c b/types/output/cursor.c
+index 5e93b0b2..3bc740c0 100644
+--- a/types/output/cursor.c
++++ b/types/output/cursor.c
+@@ -516,6 +516,9 @@ bool output_cursor_refresh_color_transform(struct wlr_output_cursor *output_curs
+ 	// Source is sRGB, which has reference == max
+ 	struct wlr_color_luminances dst_lum;
+ 	wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
++	if (img_desc->reference_luminance > 0) {
++		dst_lum.reference = (float)img_desc->reference_luminance;
++	}
+ 	float luminance_multiplier = dst_lum.reference / dst_lum.max;
+ 	for (int i = 0; i < 9; ++i) {
+ 		matrix[i] *= luminance_multiplier;
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 7bc8b767..c71e7a3c 100644
+index 7bc8b767..168692a1 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
 @@ -15,6 +15,7 @@
@@ -1510,7 +2889,7 @@ index 7bc8b767..c71e7a3c 100644
 +		} else {
 +			pixman_region32_fini(opaque);
 +			pixman_region32_init_rect(opaque, x, y, width, height);
- 		}
++		}
 +
 +		if (with_corners && scene_buffer->corner_radius > 0) {
 +			struct wlr_box corner_box = { x, y, width, height };
@@ -1520,7 +2899,7 @@ index 7bc8b767..c71e7a3c 100644
 +				corner_box.y += y;
 +			}
 +			subtract_corners(opaque, &corner_box, scene_buffer->corner_radius);
-+		}
+ 		}
 +		return;
  	}
  
@@ -1541,15 +2920,44 @@ index 7bc8b767..c71e7a3c 100644
  struct scene_update_data {
  	pixman_region32_t *visible;
  	const pixman_region32_t *update_region;
-@@ -327,6 +380,7 @@ struct render_data {
+@@ -302,6 +355,25 @@ struct scene_update_data {
+ #endif
+ };
+ 
++static bool scene_buffer_blurs(const struct wlr_scene_buffer *scene_buffer) {
++	return scene_buffer->backdrop_blur > 0 && scene_buffer->opacity > 0 &&
++		scene_buffer->backdrop_blur_alpha > 0;
++}
++
++static int scene_blur_logical_reach(struct wl_list *outputs, float blur) {
++	int reach = 0;
++	struct wlr_scene_output *scene_output;
++	wl_list_for_each(scene_output, outputs, link) {
++		float scale = scene_output->output->scale;
++		int buffer_reach = wlr_blur_params_for_radius(blur * scale).reach;
++		int logical = (int)ceilf((float)buffer_reach / scale);
++		if (logical > reach) {
++			reach = logical;
++		}
++	}
++	return reach;
++}
++
+ static uint32_t region_area(const pixman_region32_t *region) {
+ 	uint32_t area = 0;
+ 
+@@ -327,8 +399,10 @@ struct render_data {
  	float scale;
  	struct wlr_box logical;
  	int trans_width, trans_height;
 +	int offset_x, offset_y;
  
  	struct wlr_scene_output *output;
++	float reference_luminance;
  
-@@ -338,6 +392,7 @@ static void logical_to_buffer_coords(pixman_region32_t *region, const struct ren
+ 	struct wlr_render_pass *render_pass;
+ 	pixman_region32_t damage;
+@@ -338,6 +412,7 @@ static void logical_to_buffer_coords(pixman_region32_t *region, const struct ren
  		bool round_up) {
  	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
  	scale_region(region, data->scale, round_up);
@@ -1557,7 +2965,7 @@ index 7bc8b767..c71e7a3c 100644
  	wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
  }
  
-@@ -363,16 +418,87 @@ static void scale_box(struct wlr_box *box, float scale) {
+@@ -363,16 +438,87 @@ static void scale_box(struct wlr_box *box, float scale) {
  static void transform_output_box(struct wlr_box *box, const struct render_data *data) {
  	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
  	scale_box(box, data->scale);
@@ -1647,7 +3055,7 @@ index 7bc8b767..c71e7a3c 100644
  
  	if (!pixman_region32_empty(&clipped)) {
  		wlr_output_schedule_frame(scene_output->output);
-@@ -385,15 +511,147 @@ static void scene_output_damage(struct wlr_scene_output *scene_output,
+@@ -385,15 +531,146 @@ static void scene_output_damage(struct wlr_scene_output *scene_output,
  	pixman_region32_fini(&clipped);
  }
  
@@ -1771,8 +3179,7 @@ index 7bc8b767..c71e7a3c 100644
 +	}
 +
 +	struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
-+	if (scene_buffer->backdrop_blur <= 0 || scene_buffer->opacity <= 0 ||
-+			scene_buffer->backdrop_blur_alpha <= 0) {
++	if (!scene_buffer_blurs(scene_buffer)) {
 +		return;
 +	}
 +
@@ -1796,7 +3203,51 @@ index 7bc8b767..c71e7a3c 100644
  static void scene_damage_outputs(struct wlr_scene *scene, const pixman_region32_t *damage) {
  	if (pixman_region32_empty(damage)) {
  		return;
-@@ -799,6 +1057,18 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
+@@ -599,6 +876,20 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
+ 		pixman_region32_fini(&opaque);
+ 	}
+ 
++	if (data->calculate_visibility && node->type == WLR_SCENE_NODE_BUFFER &&
++			scene_buffer_blurs(wlr_scene_buffer_from_node(node))) {
++		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
++		pixman_region32_t backdrop;
++		pixman_region32_init(&backdrop);
++		scene_node_content_opaque_region(node, lx, ly, &backdrop);
++		pixman_region32_subtract(&backdrop, &node->visible, &backdrop);
++		wlr_region_expand(&backdrop, &backdrop, scene_blur_logical_reach(
++			data->outputs, scene_buffer->backdrop_blur));
++		pixman_region32_intersect(&backdrop, &backdrop, data->update_region);
++		pixman_region32_union(data->visible, data->visible, &backdrop);
++		pixman_region32_fini(&backdrop);
++	}
++
+ 	update_node_update_outputs(node, data->outputs, NULL, NULL);
+ #if WLR_HAS_XWAYLAND
+ 	if (data->restack_xwayland_surfaces) {
+@@ -648,7 +939,13 @@ static void scene_node_bounds(struct wlr_scene_node *node,
+ }
+ 
+ static void scene_update_region(struct wlr_scene *scene,
+-		const pixman_region32_t *update_region) {
++		const pixman_region32_t *damage) {
++	pixman_region32_t grown;
++	pixman_region32_init(&grown);
++	wlr_region_expand(&grown, damage, scene->calculate_visibility ?
++		scene_blur_logical_reach(&scene->outputs, scene->max_backdrop_blur) : 0);
++	const pixman_region32_t *update_region = &grown;
++
+ 	pixman_region32_t visible;
+ 	pixman_region32_init(&visible);
+ 	pixman_region32_copy(&visible, update_region);
+@@ -672,6 +969,7 @@ static void scene_update_region(struct wlr_scene *scene,
+ 	scene_nodes_in_box(&scene->tree.node, &data.update_box, scene_node_update_iterator, &data);
+ 
+ 	pixman_region32_fini(&visible);
++	pixman_region32_fini(&grown);
+ }
+ 
+ static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
+@@ -799,6 +1097,18 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
  	scene_node_update(&rect->node, NULL);
  }
  
@@ -1815,7 +3266,7 @@ index 7bc8b767..c71e7a3c 100644
  static void scene_buffer_handle_buffer_release(struct wl_listener *listener,
  		void *data) {
  	struct wlr_scene_buffer *scene_buffer =
-@@ -886,6 +1156,7 @@ struct wlr_scene_buffer *wlr_scene_buffer_create(struct wlr_scene_tree *parent,
+@@ -886,6 +1196,7 @@ struct wlr_scene_buffer *wlr_scene_buffer_create(struct wlr_scene_tree *parent,
  	wl_list_init(&scene_buffer->buffer_release.link);
  	wl_list_init(&scene_buffer->renderer_destroy.link);
  	scene_buffer->opacity = 1;
@@ -1823,7 +3274,7 @@ index 7bc8b767..c71e7a3c 100644
  
  	scene_buffer_set_buffer(scene_buffer, buffer);
  	scene_node_update(&scene_buffer->node, NULL);
-@@ -1135,6 +1406,55 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
+@@ -1135,6 +1446,59 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
  	scene_node_update(&scene_buffer->node, NULL);
  }
  
@@ -1844,6 +3295,10 @@ index 7bc8b767..c71e7a3c 100644
 +	}
 +
 +	scene_buffer->backdrop_blur = radius;
++	struct wlr_scene *scene = scene_node_get_root(&scene_buffer->node);
++	if (radius > scene->max_backdrop_blur) {
++		scene->max_backdrop_blur = radius;
++	}
 +	scene_node_update(&scene_buffer->node, NULL);
 +}
 +
@@ -1879,7 +3334,7 @@ index 7bc8b767..c71e7a3c 100644
  void wlr_scene_buffer_set_filter_mode(struct wlr_scene_buffer *scene_buffer,
  		enum wlr_scale_filter_mode filter_mode) {
  	if (scene_buffer->filter_mode == filter_mode) {
-@@ -1478,15 +1798,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1478,15 +1842,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  	logical_to_buffer_coords(&opaque, data, false);
  	pixman_region32_subtract(&opaque, &render_region, &opaque);
  
@@ -1905,7 +3360,7 @@ index 7bc8b767..c71e7a3c 100644
  			.color = {
  				.r = scene_rect->color[0],
  				.g = scene_rect->color[1],
-@@ -1518,7 +1848,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1518,7 +1892,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  		struct wlr_texture *texture = scene_buffer_get_texture(scene_buffer,
  			data->output->output->renderer);
  		if (texture == NULL) {
@@ -1914,7 +3369,14 @@ index 7bc8b767..c71e7a3c 100644
  			break;
  		}
  
-@@ -1537,6 +1867,18 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1534,9 +1908,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 		struct wlr_color_luminances src_lum, srgb_lum;
+ 		wlr_color_transfer_function_get_default_luminance(
+ 			scene_buffer->transfer_function, &src_lum);
++		if (scene_buffer->transfer_function == WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ &&
++				data->reference_luminance > 0) {
++			src_lum.reference = data->reference_luminance;
++		}
  		wlr_color_transfer_function_get_default_luminance(
  			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
  		float luminance_multiplier = get_luminance_multiplier(&src_lum, &srgb_lum);
@@ -1933,7 +3395,7 @@ index 7bc8b767..c71e7a3c 100644
  
  		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
  			.texture = texture,
-@@ -1545,6 +1887,14 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1545,6 +1935,14 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.transform = transform,
  			.clip = &render_region,
  			.alpha = &scene_buffer->opacity,
@@ -1948,7 +3410,7 @@ index 7bc8b767..c71e7a3c 100644
  			.filter_mode = scene_buffer->filter_mode,
  			.blend_mode = !data->output->scene->calculate_visibility ||
  					!pixman_region32_empty(&opaque) ?
-@@ -1577,6 +1927,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1577,6 +1975,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  		break;
  	}
  
@@ -1956,7 +3418,17 @@ index 7bc8b767..c71e7a3c 100644
  	pixman_region32_fini(&opaque);
  	pixman_region32_fini(&render_region);
  }
-@@ -1745,6 +2096,11 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
+@@ -1719,7 +2118,8 @@ static void scene_output_handle_commit(struct wl_listener *listener, void *data)
+ 	bool force_update = state->committed & (
+ 		WLR_OUTPUT_STATE_TRANSFORM |
+ 		WLR_OUTPUT_STATE_SCALE |
+-		WLR_OUTPUT_STATE_SUBPIXEL);
++		WLR_OUTPUT_STATE_SUBPIXEL |
++		WLR_OUTPUT_STATE_IMAGE_DESCRIPTION);
+ 
+ 	if (force_update || state->committed & (WLR_OUTPUT_STATE_MODE |
+ 			WLR_OUTPUT_STATE_ENABLED)) {
+@@ -1745,6 +2145,11 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
  	struct wlr_output *output = scene_output->output;
  	struct wlr_output_event_damage *event = data;
  
@@ -1968,7 +3440,7 @@ index 7bc8b767..c71e7a3c 100644
  	int width, height;
  	wlr_output_transformed_resolution(output, &width, &height);
  
-@@ -1753,7 +2109,7 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
+@@ -1753,7 +2158,7 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
  	pixman_region32_copy(&damage, event->damage);
  	wlr_region_transform(&damage, &damage,
  		wlr_output_transform_invert(output->transform), width, height);
@@ -1977,7 +3449,7 @@ index 7bc8b767..c71e7a3c 100644
  	pixman_region32_fini(&damage);
  }
  
-@@ -1772,6 +2128,7 @@ struct wlr_scene_output *wlr_scene_output_create(struct wlr_scene *scene,
+@@ -1772,6 +2177,7 @@ struct wlr_scene_output *wlr_scene_output_create(struct wlr_scene *scene,
  
  	scene_output->output = output;
  	scene_output->scene = scene;
@@ -1985,7 +3457,7 @@ index 7bc8b767..c71e7a3c 100644
  	wlr_addon_init(&scene_output->addon, &output->addons, scene, &output_addon_impl);
  
  	wlr_damage_ring_init(&scene_output->damage_ring);
-@@ -1846,6 +2203,10 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
+@@ -1846,6 +2252,10 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
  		highlight_region_destroy(damage);
  	}
  
@@ -1996,7 +3468,7 @@ index 7bc8b767..c71e7a3c 100644
  	wlr_addon_finish(&scene_output->addon);
  	wlr_damage_ring_finish(&scene_output->damage_ring);
  	pixman_region32_fini(&scene_output->pending_commit_damage);
-@@ -1893,6 +2254,82 @@ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
+@@ -1893,6 +2303,82 @@ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
  	scene_output_update_geometry(scene_output, false);
  }
  
@@ -2079,7 +3551,17 @@ index 7bc8b767..c71e7a3c 100644
  static bool scene_node_invisible(struct wlr_scene_node *node) {
  	if (node->type == WLR_SCENE_NODE_TREE) {
  		return true;
-@@ -2310,6 +2747,53 @@ cleanup_transforms:
+@@ -2258,6 +2744,9 @@ static bool scene_output_combine_color_transforms(
+ 		wlr_color_transfer_function_get_default_luminance(
+ 			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
+ 		wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
++		if (img_desc->reference_luminance > 0) {
++			dst_lum.reference = (float)img_desc->reference_luminance;
++		}
+ 		float luminance_multiplier = get_luminance_multiplier(&srgb_lum, &dst_lum);
+ 		for (int i = 0; i < 9; ++i) {
+ 			matrix[i] *= luminance_multiplier;
+@@ -2310,6 +2799,63 @@ cleanup_transforms:
  	return result;
  }
  
@@ -2094,7 +3576,17 @@ index 7bc8b767..c71e7a3c 100644
 +	// scene nodes above. Those scene nodes will just render atop having us
 +	// never see the background.
 +	if (data->output->scene->calculate_visibility) {
++		int first_culling = 0;
 +		for (int i = list_len - 1; i >= 0; i--) {
++			struct wlr_scene_node *node = list_data[i].node;
++			if (node->type == WLR_SCENE_NODE_BUFFER &&
++					scene_buffer_blurs(wlr_scene_buffer_from_node(node))) {
++				first_culling = i + 1;
++				break;
++			}
++		}
++
++		for (int i = list_len - 1; i >= first_culling; i--) {
 +			const struct render_list_entry *entry = &list_data[i];
 +
 +			// We must only cull opaque regions that are visible by the node.
@@ -2133,7 +3625,23 @@ index 7bc8b767..c71e7a3c 100644
  bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  		struct wlr_output_state *state, const struct wlr_scene_output_state_options *options) {
  	struct wlr_scene_output_state_options default_options = {0};
-@@ -2378,12 +2862,18 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2350,6 +2896,15 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 		.output = scene_output,
+ 	};
+ 
++	const struct wlr_output_image_description *img_desc =
++		output_pending_image_description(output, state);
++	if (img_desc != NULL) {
++		render_data.reference_luminance = (float)img_desc->reference_luminance;
++	}
++	if (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION) {
++		scene_output_damage_whole(scene_output);
++	}
++
+ 	int resolution_width, resolution_height;
+ 	output_pending_resolution(output, state,
+ 		&resolution_width, &resolution_height);
+@@ -2378,12 +2933,18 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	render_data.logical.width = render_data.trans_width / render_data.scale;
  	render_data.logical.height = render_data.trans_height / render_data.scale;
  
@@ -2153,7 +3661,7 @@ index 7bc8b767..c71e7a3c 100644
  	};
  
  	list_con.render_list->size = 0;
-@@ -2432,7 +2922,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2432,7 +2993,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  			}
  		}
  
@@ -2162,7 +3670,7 @@ index 7bc8b767..c71e7a3c 100644
  		pixman_region32_fini(&acc_damage);
  	}
  
-@@ -2444,7 +2934,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2444,7 +3005,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	// - Damage highlight debugging is not enabled
  	enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
  	if (options->color_transform == NULL && !render_gamma_lut && list_len == 1
@@ -2171,7 +3679,17 @@ index 7bc8b767..c71e7a3c 100644
  		scanout_result = scene_entry_try_direct_scanout(&list_data[0], state, &render_data);
  	}
  
-@@ -2530,53 +3020,26 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2506,7 +3067,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 	if ((render_gamma_lut
+ 			&& scene_output->gamma_lut_color_transform != scene_output->prev_gamma_lut_color_transform)
+ 			|| scene_output->prev_supplied_color_transform != options->color_transform
+-			|| (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION)) {
++			|| (state->committed & WLR_OUTPUT_STATE_IMAGE_DESCRIPTION)
++			|| (scene_output->combined_color_transform == NULL && img_desc != NULL)) {
+ 		const struct wlr_output_image_description *output_description =
+ 			output_pending_image_description(output, state);
+ 		if (!scene_output_combine_color_transforms(scene_output, options->color_transform,
+@@ -2530,53 +3092,26 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	}
  
  	render_data.render_pass = render_pass;
@@ -2235,7 +3753,7 @@ index 7bc8b767..c71e7a3c 100644
  
  	for (int i = list_len - 1; i >= 0; i--) {
  		struct render_list_entry *entry = &list_data[i];
-@@ -2616,7 +3079,14 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2616,7 +3151,14 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  		}
  	}
  

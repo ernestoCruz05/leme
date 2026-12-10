@@ -1,6 +1,7 @@
 #include "render/render.h"
 #include "desktop/decoration.h"
 #include "render/timing.h"
+#include "render/graphics.h"
 #include "desktop/desktop.h"
 #include "desktop/strip.h"
 
@@ -281,6 +282,7 @@ void leme_render_output_frame(struct leme_output *output) {
     wlr_output_state_finish(&state);
     return;
   }
+  leme_graphics_frame_drawn(output->server);
   if (output->gamma_changed) {
     leme_gamma_apply(output, &state);
   }

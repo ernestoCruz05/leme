@@ -218,7 +218,7 @@ static enum leme_public_status style_value(struct leme_public_builder *b,
   leme_desk_style_titlebar(config, &titlebar_style);
   if (outer_gaps_value(b, &config->gap_outer, &outer) != LEME_PUBLIC_OK ||
       titlebar_value(b, &titlebar_style, &titlebar) != LEME_PUBLIC_OK ||
-      leme_public_object(b, 12, &style) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 13, &style) != LEME_PUBLIC_OK ||
       leme_public_put_int(b, style, LEME_PUBLIC_TEXT("gap"), config->gap) !=
           LEME_PUBLIC_OK ||
       leme_public_object_set(b, style, LEME_PUBLIC_TEXT("gap_outer"), outer) !=
@@ -242,6 +242,8 @@ static enum leme_public_status style_value(struct leme_public_builder *b,
       put_enum(b, style, LEME_PUBLIC_TEXT("fullscreen_covers"),
                leme_choice_fullscreen_covers[config->fullscreen_covers]) !=
           LEME_PUBLIC_OK ||
+      put_enum(b, style, LEME_PUBLIC_TEXT("renderer"),
+               leme_choice_renderer[config->renderer]) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, style, LEME_PUBLIC_TEXT("titlebar"),
                              titlebar) != LEME_PUBLIC_OK)
     return leme_public_builder_status(b);

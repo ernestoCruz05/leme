@@ -459,6 +459,12 @@ const char *const leme_choice_fullscreen_covers[3] = {
     "top",
     "overlay",
 };
+const char *const leme_choice_renderer[4] = {
+    "auto",
+    "gles2",
+    "vulkan",
+    "pixman",
+};
 const char *const leme_choice_gesture_mode[3] = {
     "single",
     "scrub",

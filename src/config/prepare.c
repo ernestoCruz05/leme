@@ -325,6 +325,10 @@ void leme_config_reload_commit(struct leme_server *server,
   struct leme_config *old_baseline = NULL;
   struct leme_config *next = plan->next;
 
+  if (old != NULL && old->renderer != next->renderer) {
+    wlr_log(WLR_INFO, "%s",
+            "leme: style renderer changes apply at the next start");
+  }
   if (plan->resizes != NULL) {
     for (size_t i = 0; i < plan->resize_count; ++i) {
       leme_tags_commit_set_max(&plan->resizes[i]);

@@ -26,6 +26,7 @@
 #include "protocols/workspace.h"
 #include "shell/view.h"
 
+#include <drm_fourcc.h>
 #include <limits.h>
 #include <math.h>
 #include <stdint.h>
@@ -533,17 +534,114 @@ static void leme_output_states_finish(struct wlr_backend_output_state *states,
   free(states);
 }
 
+static bool leme_output_hdr_possible(const struct leme_output *output) {
+  const struct wlr_renderer *renderer = output->server->renderer;
+  const struct wlr_output *wlr_output = output->wlr_output;
+
+  return renderer != NULL && renderer->features.output_color_transform &&
+         (wlr_output->supported_primaries & WLR_COLOR_NAMED_PRIMARIES_BT2020) !=
+             0 &&
+         (wlr_output->supported_transfer_functions &
+          WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ) != 0;
+}
+
+static bool
+leme_output_hdr_target(const struct leme_output *output,
+                       const struct leme_config *config,
+                       struct wlr_output_image_description *description) {
+  const struct leme_output_config *entry =
+      config != NULL ? leme_output_config_for(config, output->wlr_output->name)
+                     : NULL;
+
+  if (entry == NULL || !entry->hdr || !leme_output_hdr_possible(output)) {
+    return false;
+  }
+  *description = (struct wlr_output_image_description){
+      .primaries = WLR_COLOR_NAMED_PRIMARIES_BT2020,
+      .transfer_function = WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ,
+#ifdef LEME_HAVE_EFFECTS
+      .reference_luminance = (double)entry->sdr_brightness,
+#endif
+  };
+  return true;
+}
+
+static bool leme_output_hdr_matches(const struct leme_output *output,
+                                    const struct leme_config *config) {
+  const struct wlr_output_image_description *current =
+      output->wlr_output->image_description;
+  struct wlr_output_image_description wanted = {0};
+
+  if (!leme_output_hdr_target(output, config, &wanted)) {
+    return current == NULL;
+  }
+#ifdef LEME_HAVE_EFFECTS
+  return current != NULL &&
+         current->reference_luminance == wanted.reference_luminance;
+#else
+  return current != NULL;
+#endif
+}
+
+static const uint32_t leme_output_hdr_formats[] = {
+    DRM_FORMAT_XRGB2101010,
+    DRM_FORMAT_XBGR2101010,
+};
+
+#define LEME_OUTPUT_HDR_FORMAT_COUNT                                           \
+  (sizeof(leme_output_hdr_formats) / sizeof(leme_output_hdr_formats[0]))
+
+static bool leme_output_state_apply_hdr(const struct leme_output *output,
+                                        const struct leme_config *config,
+                                        uint32_t hdr_format,
+                                        struct wlr_output_state *state,
+                                        bool *hdr_used) {
+  const struct wlr_output *wlr_output = output->wlr_output;
+  struct wlr_output_image_description description = {0};
+  const bool enabled = (state->committed & WLR_OUTPUT_STATE_ENABLED) != 0
+                           ? state->enabled
+                           : wlr_output->enabled;
+
+  if (!enabled) {
+    return true;
+  }
+  const bool hdr = leme_output_hdr_target(output, config, &description);
+  const uint32_t format = hdr ? hdr_format : DRM_FORMAT_XRGB8888;
+
+  if (hdr || wlr_output->image_description != NULL) {
+    if (!wlr_output_state_set_image_description(state,
+                                                hdr ? &description : NULL)) {
+      return false;
+    }
+  } else {
+    state->committed &= ~(uint32_t)WLR_OUTPUT_STATE_IMAGE_DESCRIPTION;
+  }
+  if (wlr_output->render_format != format) {
+    wlr_output_state_set_render_format(state, format);
+  } else {
+    state->committed &= ~(uint32_t)WLR_OUTPUT_STATE_RENDER_FORMAT;
+  }
+  *hdr_used = *hdr_used || hdr;
+  return true;
+}
+
 static bool leme_output_states_prepare(struct leme_server *server,
+                                       const struct leme_config *config,
+                                       uint32_t hdr_format,
                                        struct wlr_backend_output_state *states,
-                                       size_t states_len, bool testing) {
+                                       size_t states_len, bool testing,
+                                       bool *hdr_used) {
   size_t index;
 
   for (index = 0; index < states_len; index++) {
     struct leme_output *output =
         leme_output_from_wlr(server, states[index].output);
 
-    if (output == NULL || !leme_render_prepare_output_state(
-                              output, &states[index].base, testing)) {
+    if (output == NULL ||
+        !leme_output_state_apply_hdr(output, config, hdr_format,
+                                     &states[index].base, hdr_used) ||
+        !leme_render_prepare_output_state(output, &states[index].base,
+                                          testing)) {
       return false;
     }
   }
@@ -647,40 +745,67 @@ static bool leme_output_configuration_snapshots(
   return true;
 }
 
-static bool
-leme_output_configuration_run(struct leme_server *server,
-                              struct wlr_output_configuration_v1 *configuration,
-                              bool commit) {
-  struct wlr_backend_output_state *states;
+static bool leme_output_configuration_attempt(
+    struct leme_server *server,
+    struct wlr_output_configuration_v1 *configuration,
+    const struct leme_config *config, uint32_t hdr_format, bool commit,
+    bool *hdr_used) {
   size_t states_len = 0;
+  struct wlr_backend_output_state *states =
+      wlr_output_configuration_v1_build_state(configuration, &states_len);
   bool valid;
 
-  states = wlr_output_configuration_v1_build_state(configuration, &states_len);
   if (states == NULL) {
     return false;
   }
-  valid = leme_output_states_prepare(server, states, states_len, true) &&
-          wlr_backend_test(server->backend, states, states_len);
-  if (!valid || !commit) {
-    leme_output_states_finish(states, states_len);
-    return valid;
-  }
-
-  leme_output_finish_reconfigured_animations(server, configuration);
-  leme_output_states_finish(states, states_len);
-  states = wlr_output_configuration_v1_build_state(configuration, &states_len);
-  if (states == NULL) {
-    return false;
-  }
-  valid = leme_output_states_prepare(server, states, states_len, false) &&
-          wlr_backend_commit(server->backend, states, states_len);
+  valid = leme_output_states_prepare(server, config, hdr_format, states,
+                                     states_len, !commit, hdr_used) &&
+          (commit ? wlr_backend_commit(server->backend, states, states_len)
+                  : wlr_backend_test(server->backend, states, states_len));
   leme_output_states_finish(states, states_len);
   return valid;
 }
 
+static bool
+leme_output_configuration_run(struct leme_server *server,
+                              struct wlr_output_configuration_v1 *configuration,
+                              const struct leme_config *config, bool commit) {
+  bool hdr_used = false;
+  size_t format = 0;
+  bool valid = leme_output_configuration_attempt(
+      server, configuration, config, leme_output_hdr_formats[format], false,
+      &hdr_used);
+
+  while (!valid && hdr_used && format + 1 < LEME_OUTPUT_HDR_FORMAT_COUNT) {
+    format++;
+    valid = leme_output_configuration_attempt(server, configuration, config,
+                                              leme_output_hdr_formats[format],
+                                              false, &hdr_used);
+  }
+  if (!valid && hdr_used) {
+    config = NULL;
+    valid = leme_output_configuration_attempt(server, configuration, config,
+                                              leme_output_hdr_formats[format],
+                                              false, &hdr_used);
+    if (valid && commit) {
+      wlr_log(WLR_ERROR, "%s",
+              "leme: the output configuration failed with HDR on; using it "
+              "without HDR");
+    }
+  }
+  if (!valid || !commit) {
+    return valid;
+  }
+  leme_output_finish_reconfigured_animations(server, configuration);
+  return leme_output_configuration_attempt(server, configuration, config,
+                                           leme_output_hdr_formats[format],
+                                           true, &hdr_used);
+}
+
 static bool leme_output_configuration_matches_current(
     struct leme_server *server,
-    const struct wlr_output_configuration_v1 *configuration) {
+    const struct wlr_output_configuration_v1 *configuration,
+    const struct leme_config *config) {
   struct wlr_output_configuration_head_v1 *head;
 
   wl_list_for_each(head, &configuration->heads, link) {
@@ -698,7 +823,8 @@ static bool leme_output_configuration_matches_current(
         (head->state.mode != wlr_output->current_mode ||
          head->state.scale != wlr_output->scale ||
          head->state.transform != wlr_output->transform ||
-         head->state.adaptive_sync_enabled != adaptive)) {
+         head->state.adaptive_sync_enabled != adaptive ||
+         !leme_output_hdr_matches(output, config))) {
       return false;
     }
   }
@@ -707,14 +833,16 @@ static bool leme_output_configuration_matches_current(
 
 static bool leme_output_configuration_test(
     struct leme_server *server,
-    struct wlr_output_configuration_v1 *configuration) {
-  return leme_output_configuration_run(server, configuration, false);
+    struct wlr_output_configuration_v1 *configuration,
+    const struct leme_config *config) {
+  return leme_output_configuration_run(server, configuration, config, false);
 }
 
 static bool leme_output_configuration_commit(
     struct leme_server *server,
-    struct wlr_output_configuration_v1 *configuration) {
-  return leme_output_configuration_run(server, configuration, true);
+    struct wlr_output_configuration_v1 *configuration,
+    const struct leme_config *config) {
+  return leme_output_configuration_run(server, configuration, config, true);
 }
 
 static bool leme_output_boxes_equal(struct leme_box left,
@@ -867,7 +995,8 @@ static void leme_output_detach_all_scenes(struct leme_server *server) {
 
 static bool leme_output_commit_and_reconcile(
     struct leme_server *server,
-    struct wlr_output_configuration_v1 *configuration) {
+    struct wlr_output_configuration_v1 *configuration,
+    const struct leme_config *config) {
   struct wlr_output_configuration_v1 *previous =
       leme_output_build_current_configuration(server);
   struct leme_sticky_output_snapshot *snapshots = NULL;
@@ -885,7 +1014,7 @@ static bool leme_output_commit_and_reconcile(
     return false;
   }
   free(snapshots);
-  if (!leme_output_configuration_commit(server, configuration)) {
+  if (!leme_output_configuration_commit(server, configuration, config)) {
     leme_sticky_discard_outputs(&sticky);
     wlr_output_configuration_v1_destroy(previous);
     return false;
@@ -897,7 +1026,7 @@ static bool leme_output_commit_and_reconcile(
   }
   leme_sticky_discard_outputs(&sticky);
 
-  restored = leme_output_configuration_commit(server, previous);
+  restored = leme_output_configuration_commit(server, previous, config);
   if (restored) {
     leme_output_track_configuration(server, previous);
     restored = leme_output_reconcile(server, NULL);
@@ -928,6 +1057,37 @@ static void leme_output_power_warp_focus(struct leme_server *server,
   leme_input_refresh_pointer_focus(server, 0);
 }
 
+static const struct leme_config *
+leme_output_power_on_hdr(struct leme_output *output,
+                         const struct wlr_output_state *base,
+                         uint32_t *hdr_format) {
+  const struct leme_config *config = output->server->config;
+  struct wlr_output_image_description description = {0};
+
+  if (!leme_output_hdr_target(output, config, &description)) {
+    return config;
+  }
+  for (size_t index = 0; index < LEME_OUTPUT_HDR_FORMAT_COUNT; index++) {
+    struct wlr_output_state probe = {0};
+    bool hdr_used = false;
+    const bool works = wlr_output_state_copy(&probe, base) &&
+                       leme_output_state_apply_hdr(
+                           output, config, leme_output_hdr_formats[index],
+                           &probe, &hdr_used) &&
+                       leme_render_prepare_output_state(output, &probe, true) &&
+                       wlr_output_test_state(output->wlr_output, &probe);
+
+    wlr_output_state_finish(&probe);
+    if (works) {
+      *hdr_format = leme_output_hdr_formats[index];
+      return config;
+    }
+  }
+  wlr_log(WLR_ERROR, "leme: %s failed with HDR on; using it without HDR",
+          output->wlr_output->name);
+  return NULL;
+}
+
 static bool leme_output_commit_enabled(struct leme_output *output, bool on) {
   struct leme_server *server;
   struct leme_sticky_output_snapshot *snapshots = NULL;
@@ -945,6 +1105,9 @@ static bool leme_output_commit_enabled(struct leme_output *output, bool on) {
   int previous_x;
   int previous_y;
   bool attachment_created = false;
+  bool hdr_used = false;
+  const struct leme_config *hdr_config = NULL;
+  uint32_t hdr_format = leme_output_hdr_formats[0];
 
   if (output == NULL || output->server == NULL || output->wlr_output == NULL) {
     return false;
@@ -1005,6 +1168,12 @@ static bool leme_output_commit_enabled(struct leme_output *output, bool on) {
     };
     if (!leme_session_prepare_output_wake(server, &wake_box)) {
       failure_stage = "locked wake preparation";
+      goto failed;
+    }
+    hdr_config = leme_output_power_on_hdr(output, &state, &hdr_format);
+    if (!leme_output_state_apply_hdr(output, hdr_config, hdr_format, &state,
+                                     &hdr_used)) {
+      failure_stage = "HDR state";
       goto failed;
     }
     if (!leme_render_prepare_output_state(output, &state, false)) {
@@ -1154,25 +1323,44 @@ bool leme_output_test_config(struct leme_server *server,
   if (configuration == NULL) {
     return false;
   }
-  if (leme_output_configuration_matches_current(server, configuration)) {
+  if (leme_output_configuration_matches_current(server, configuration,
+                                                config)) {
     wlr_output_configuration_v1_destroy(configuration);
     return true;
   }
-  valid = leme_output_configuration_test(server, configuration);
+  valid = leme_output_configuration_test(server, configuration, config);
   wlr_output_configuration_v1_destroy(configuration);
   return valid;
 }
 
-static void leme_output_follow_fullscreen(struct leme_server *server,
-                                          const struct leme_config *config) {
+static void leme_output_report_hdr(const struct leme_output *output) {
+  const struct wlr_renderer *renderer = output->server->renderer;
+  const char *name = output->wlr_output->name;
+
+  if (renderer == NULL || !renderer->features.output_color_transform) {
+    wlr_log(WLR_INFO,
+            "leme: HDR on %s needs the Vulkan renderer; restart Leme with it",
+            name);
+  } else if (!leme_output_hdr_possible(output)) {
+    wlr_log(WLR_INFO, "leme: %s does not advertise HDR", name);
+  }
+}
+
+static void leme_output_follow_config(struct leme_server *server,
+                                      const struct leme_config *config) {
   struct leme_output *output;
 
   wl_list_for_each(output, &server->outputs, link) {
     const struct leme_output_config *entry =
         leme_output_config_for(config, output->wlr_output->name);
+    const bool hdr = entry != NULL && entry->hdr;
 
     output->adaptive_sync_fullscreen =
         entry != NULL && entry->adaptive_sync == LEME_ADAPTIVE_SYNC_FULLSCREEN;
+    if (hdr && !output->hdr) {
+      leme_output_report_hdr(output);
+    }
+    output->hdr = hdr;
   }
 }
 
@@ -1188,18 +1376,18 @@ bool leme_output_apply_config(struct leme_server *server,
   if (configuration == NULL) {
     return false;
   }
-  if (!startup &&
-      leme_output_configuration_matches_current(server, configuration)) {
+  if (!startup && leme_output_configuration_matches_current(
+                      server, configuration, config)) {
     wlr_output_configuration_v1_destroy(configuration);
-    leme_output_follow_fullscreen(server, config);
+    leme_output_follow_config(server, config);
     return true;
   }
-  committed = leme_output_commit_and_reconcile(server, configuration);
+  committed = leme_output_commit_and_reconcile(server, configuration, config);
   wlr_output_configuration_v1_destroy(configuration);
   if (!committed) {
     return false;
   }
-  leme_output_follow_fullscreen(server, config);
+  leme_output_follow_config(server, config);
   leme_output_publish_configuration(server);
   if (server->focused_output != NULL) {
     wlr_log(WLR_INFO, "leme: output %s active at %dx%d %.3f Hz scale %.2f",
@@ -1439,8 +1627,9 @@ static void leme_output_handle_manager_test(struct wl_listener *listener,
   struct leme_server *server =
       wl_container_of(listener, server, output_manager_test);
   struct wlr_output_configuration_v1 *configuration = data;
-  bool valid = leme_output_request_valid(server, configuration) &&
-               leme_output_configuration_test(server, configuration);
+  bool valid =
+      leme_output_request_valid(server, configuration) &&
+      leme_output_configuration_test(server, configuration, server->config);
 
   if (valid) {
     wlr_output_configuration_v1_send_succeeded(configuration);
@@ -1455,8 +1644,9 @@ static void leme_output_handle_manager_apply(struct wl_listener *listener,
   struct leme_server *server =
       wl_container_of(listener, server, output_manager_apply);
   struct wlr_output_configuration_v1 *configuration = data;
-  bool valid = leme_output_request_valid(server, configuration) &&
-               leme_output_commit_and_reconcile(server, configuration);
+  bool valid =
+      leme_output_request_valid(server, configuration) &&
+      leme_output_commit_and_reconcile(server, configuration, server->config);
 
   if (valid) {
     wlr_output_configuration_v1_send_succeeded(configuration);
@@ -1490,7 +1680,8 @@ static void leme_output_handle_commit(struct wl_listener *listener,
   if ((event->state->committed & geometry_fields) != 0) {
     leme_public_server_invalidate(output->server);
   }
-  if ((event->state->committed & WLR_OUTPUT_STATE_ENABLED) != 0 &&
+  if ((event->state->committed &
+       (WLR_OUTPUT_STATE_ENABLED | WLR_OUTPUT_STATE_IMAGE_DESCRIPTION)) != 0 &&
       output->wlr_output->enabled) {
     output->gamma_changed = true;
   }
@@ -2069,19 +2260,21 @@ struct leme_output *leme_output_by_public_id(struct leme_server *server,
 bool leme_output_control_test_configuration(
     struct leme_server *server,
     struct wlr_output_configuration_v1 *configuration) {
-  return leme_output_configuration_test(server, configuration);
+  return leme_output_configuration_test(server, configuration, server->config);
 }
 
 bool leme_output_control_commit_configuration(
     struct leme_server *server,
     struct wlr_output_configuration_v1 *configuration) {
-  return leme_output_commit_and_reconcile(server, configuration);
+  return leme_output_commit_and_reconcile(server, configuration,
+                                          server->config);
 }
 
 bool leme_output_control_configuration_matches_current(
     struct leme_server *server,
     const struct wlr_output_configuration_v1 *configuration) {
-  return leme_output_configuration_matches_current(server, configuration);
+  return leme_output_configuration_matches_current(server, configuration,
+                                                   server->config);
 }
 
 bool leme_output_control_heads_overlap(

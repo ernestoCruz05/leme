@@ -896,6 +896,7 @@ leme_config_append_output(struct leme_config *config, const char *name) {
       .configured = true,
       .rotate_delay = LEME_ROTATE_DELAY_DEFAULT,
       .rotate_allow = LEME_ROTATE_ALLOW_ALL,
+      .sdr_brightness = LEME_SDR_BRIGHTNESS_DEFAULT,
   };
   if (entry->name == NULL) {
     return NULL;
@@ -968,6 +969,8 @@ bool leme_config_parse_output(struct leme_config *config,
     OUTPUT_ROTATE_DELAY = 1 << 9,
     OUTPUT_ROTATE_MOUNT = 1 << 10,
     OUTPUT_ROTATE_ALLOW = 1 << 11,
+    OUTPUT_HDR = 1 << 12,
+    OUTPUT_SDR_BRIGHTNESS = 1 << 13,
   };
   struct leme_output_config *target;
   uint32_t seen = 0;
@@ -1173,6 +1176,28 @@ bool leme_config_parse_output(struct leme_config *config,
             path, entry->lineno);
         return false;
       }
+    } else if (strcmp(entry->name, "hdr") == 0) {
+      field = OUTPUT_HDR;
+      if (!leme_config_parse_boolean(entry->params[0], &target->hdr)) {
+        leme_config_set_error(error, "%s:%d: output hdr must be true or false",
+                              path, entry->lineno);
+        return false;
+      }
+    } else if (strcmp(entry->name, "sdr_brightness") == 0) {
+      int brightness;
+
+      field = OUTPUT_SDR_BRIGHTNESS;
+      if (!leme_config_parse_nonnegative(entry->params[0], &brightness) ||
+          brightness < LEME_SDR_BRIGHTNESS_MIN ||
+          brightness > LEME_SDR_BRIGHTNESS_MAX) {
+        leme_config_set_error(error,
+                              "%s:%d: output sdr_brightness must be a whole "
+                              "number from %d to %d",
+                              path, entry->lineno, LEME_SDR_BRIGHTNESS_MIN,
+                              LEME_SDR_BRIGHTNESS_MAX);
+        return false;
+      }
+      target->sdr_brightness = (uint32_t)brightness;
     } else {
       leme_config_set_error(error, "%s:%d: unknown output property %s", path,
                             entry->lineno, entry->name);

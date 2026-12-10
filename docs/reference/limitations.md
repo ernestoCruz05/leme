@@ -6,9 +6,9 @@
   `text-input-v3` only. `text-input-v1` is not implemented.
 - Touchpad edge bindings need a touchpad that reports its size, and do not work
   when Leme runs inside another compositor.
-- No color management, HDR or DRM leasing.
-- Rounded corners and blur only render with the GLES2 and pixman renderers,
-  not with `WLR_RENDERER=vulkan`.
+- No ICC profiles or DRM leasing.
+- Screenshots and screen shares of an [HDR](../configuration/outputs.md#hdr)
+  output look washed out.
 - No terminal swallowing.
 - [Zoom](../configuration/outputs.md#zoom) needs a build with
   `-Deffects=true`. The pointer keeps its size. Screenshots and screen shares

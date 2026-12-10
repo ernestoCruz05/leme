@@ -30,6 +30,8 @@ output "HDMI-A-1" {
 | `left_of`, `right_of`, `top_of`, `bottom_of` | a connector name | position next to another output |
 | `enabled` | `true`, `false` | `false` turns the output off and moves its windows to another one |
 | `adaptive_sync` | `true`, `false`, `fullscreen` | adaptive sync (VRR), off by default and ignored where unsupported; `fullscreen` turns it on only while a window is fullscreen |
+| `hdr` | `true`, `false` | [HDR](#hdr) on a monitor that advertises it, off by default |
+| `sdr_brightness` | `80` to `1000` cd/m² | white of SDR windows while HDR is on, `203` by default |
 
 `wlr-randr` lists connector names and modes. A block takes one relation, and
 `position` wins over it. Outputs that cannot be placed go to the right.
@@ -78,6 +80,23 @@ sudo udevadm trigger -s iio
 ```
 
 Restart Leme afterwards.
+
+## HDR
+
+`hdr true` drives a monitor that advertises HDR in BT.2020 and PQ. SDR windows
+show their white at `sdr_brightness`, and HDR apps such as `mpv` send real HDR.
+
+```scfg
+output "DP-2" {
+    hdr true
+    sdr_brightness 250
+}
+```
+
+HDR needs the Vulkan renderer, which Leme starts by itself when
+[`renderer`](appearance.md#renderer) is `auto` and `WLR_RENDERER` is unset.
+Night light tools such as `wlsunset` are refused on HDR outputs.
+`sdr_brightness` needs a build with [`-Deffects=true`](appearance.md#effects).
 
 ## Zoom
 

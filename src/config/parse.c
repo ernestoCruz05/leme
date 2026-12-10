@@ -245,6 +245,8 @@ leme_config_parse_gap_outer(const struct leme_option_parse *parse) {
 
 _Static_assert(sizeof(enum leme_fullscreen_coverage) == sizeof(unsigned),
                "choice options are stored as unsigned");
+_Static_assert(sizeof(enum leme_renderer_choice) == sizeof(unsigned),
+               "choice options are stored as unsigned");
 
 static const struct leme_option leme_style_options[] = {
     {.name = "gap",
@@ -304,6 +306,11 @@ static const struct leme_option leme_style_options[] = {
      .offset = offsetof(struct leme_config, fullscreen_covers),
      LEME_OPTION_CHOICES(leme_choice_fullscreen_covers),
      .effect = LEME_OPTION_EFFECT_FULLSCREEN},
+    {.name = "renderer",
+     .kind = LEME_OPTION_CHOICE,
+     .offset = offsetof(struct leme_config, renderer),
+     LEME_OPTION_CHOICES(leme_choice_renderer),
+     .effect = LEME_OPTION_EFFECT_STORE},
 };
 
 const struct leme_option_block leme_style_block = {

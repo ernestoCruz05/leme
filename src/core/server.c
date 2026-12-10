@@ -7,6 +7,7 @@
 #include "overview/overview.h"
 
 #include "config/config.h"
+#include "config/internal.h"
 #include "config/live.h"
 #include "config/render.h"
 #include "ipc/ipc.h"
@@ -103,20 +104,100 @@ void leme_server_report_diagnostics(const struct leme_server *server) {
   }
 }
 
-static bool leme_server_load_config(struct leme_server *server) {
-  struct leme_config *defaults = leme_config_defaults();
-  struct leme_config *loaded = NULL;
+static void leme_server_read_config(struct leme_server *server) {
   const char *path = leme_config_path();
   char *error = NULL;
 
-  if (defaults == NULL) {
-    wlr_log(WLR_ERROR, "%s", "leme: failed to allocate safe defaults");
+  if (path != NULL && access(path, R_OK) == 0) {
+    server->startup_config = leme_config_load(path, &error);
+    if (server->startup_config == NULL) {
+      wlr_log(WLR_ERROR, "leme: initial config failed: %s",
+              error == NULL ? "unknown error" : error);
+    }
+    free(error);
+  } else if (path != NULL && errno != ENOENT) {
+    wlr_log(WLR_ERROR, "leme: cannot read %s: %s; starting with safe defaults",
+            path, strerror(errno));
+  } else {
+    wlr_log(WLR_INFO, "%s", "leme: using safe configuration defaults");
+  }
+}
+
+static bool leme_server_config_wants_hdr(const struct leme_config *config) {
+  if (config == NULL) {
     return false;
   }
-  if (path != NULL && access(path, R_OK) == 0) {
-    loaded = leme_config_load(path, &error);
-    if (loaded != NULL && leme_config_apply(server, loaded, &error)) {
-      wlr_log(WLR_INFO, "leme: loaded %s", path);
+  for (size_t index = 0; index < config->output_count; index++) {
+    if (config->outputs[index].hdr) {
+      return true;
+    }
+  }
+  return false;
+}
+
+static struct wlr_renderer *
+leme_server_create_named_renderer(struct leme_server *server,
+                                  const char *name) {
+  struct wlr_renderer *renderer = NULL;
+
+  if (setenv("WLR_RENDERER", name, 1) == 0) {
+    renderer = wlr_renderer_autocreate(server->backend);
+    (void)unsetenv("WLR_RENDERER");
+  }
+  return renderer;
+}
+
+static struct wlr_renderer *
+leme_server_create_renderer(struct leme_server *server) {
+  const struct leme_config *config = server->startup_config;
+  struct wlr_renderer *renderer = NULL;
+
+  if (getenv("WLR_RENDERER") != NULL) {
+    return wlr_renderer_autocreate(server->backend);
+  }
+  if (config != NULL && config->renderer != LEME_RENDERER_AUTO) {
+    const char *name = leme_choice_renderer[config->renderer];
+
+    renderer = leme_server_create_named_renderer(server, name);
+    if (renderer != NULL) {
+      wlr_log(WLR_INFO, "leme: starting the %s renderer from the style block",
+              name);
+      return renderer;
+    }
+    wlr_log(WLR_ERROR,
+            "leme: the %s renderer from the style block failed; falling back "
+            "to auto",
+            name);
+  }
+  if (!leme_server_config_wants_hdr(config)) {
+    return wlr_renderer_autocreate(server->backend);
+  }
+  renderer = leme_server_create_named_renderer(server, "vulkan");
+  if (renderer != NULL) {
+    wlr_log(WLR_INFO, "%s",
+            "leme: hdr is on in the config; starting the Vulkan renderer");
+    return renderer;
+  }
+  wlr_log(WLR_ERROR, "%s",
+          "leme: hdr is on in the config; Vulkan failed, using the default "
+          "renderer");
+  return wlr_renderer_autocreate(server->backend);
+}
+
+static bool leme_server_load_config(struct leme_server *server) {
+  struct leme_config *defaults = leme_config_defaults();
+  struct leme_config *loaded = server->startup_config;
+  char *error = NULL;
+
+  server->startup_config = NULL;
+  if (defaults == NULL) {
+    wlr_log(WLR_ERROR, "%s", "leme: failed to allocate safe defaults");
+    leme_config_destroy(loaded);
+    return false;
+  }
+  if (loaded != NULL) {
+    if (leme_config_apply(server, loaded, &error)) {
+      wlr_log(WLR_INFO, "leme: loaded %s", leme_config_path());
       leme_server_report_diagnostics(server);
       leme_config_destroy(defaults);
       free(error);
@@ -127,11 +208,6 @@ static bool leme_server_load_config(struct leme_server *server) {
     leme_config_destroy(loaded);
     free(error);
     error = NULL;
-  } else if (path != NULL && errno != ENOENT) {
-    wlr_log(WLR_ERROR, "leme: cannot read %s: %s; starting with safe defaults",
-            path, strerror(errno));
-  } else {
-    wlr_log(WLR_INFO, "%s", "leme: using safe configuration defaults");
   }
   if (!leme_config_apply(server, defaults, &error)) {
     wlr_log(WLR_ERROR, "leme: safe defaults failed: %s",
@@ -171,7 +247,8 @@ bool leme_server_init(struct leme_server *server) {
     wl_signal_add(&server->session->events.active, &server->session_active);
   }
 
-  server->renderer = wlr_renderer_autocreate(server->backend);
+  leme_server_read_config(server);
+  server->renderer = leme_server_create_renderer(server);
   if (server->renderer == NULL ||
       !wlr_renderer_init_wl_shm(server->renderer, server->display)) {
     wlr_log(WLR_ERROR, "%s", "leme: failed to create renderer");
@@ -416,6 +493,8 @@ void leme_server_finish(struct leme_server *server) {
   }
   leme_config_destroy(server->config);
   server->config = NULL;
+  leme_config_destroy(server->startup_config);
+  server->startup_config = NULL;
 
   leme_animation_manager_finish(&server->animations);
   leme_render_finish(server);

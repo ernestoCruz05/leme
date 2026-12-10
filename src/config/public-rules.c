@@ -219,7 +219,7 @@ output_value(struct leme_public_builder *b,
   const bool relative = output->relation != LEME_OUTPUT_RELATION_NONE;
   const size_t count = 1u + (size_t)output->has_mode +
                        (size_t)output->has_position +
-                       (output->configured ? 8u : 0u) + (relative ? 2u : 0u);
+                       (output->configured ? 10u : 0u) + (relative ? 2u : 0u);
   struct leme_public_value *record = NULL;
   if (leme_public_object(b, count, &record) != LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("name"), output->name) !=
@@ -278,7 +278,11 @@ output_value(struct leme_public_builder *b,
                  mount_name(output->rotate_mount)) != LEME_PUBLIC_OK ||
         allow_value(b, output->rotate_allow, &allow) != LEME_PUBLIC_OK ||
         leme_public_object_set(b, record, LEME_PUBLIC_TEXT("rotate_allow"),
-                               allow) != LEME_PUBLIC_OK)
+                               allow) != LEME_PUBLIC_OK ||
+        leme_public_put_bool(b, record, LEME_PUBLIC_TEXT("hdr"), output->hdr) !=
+            LEME_PUBLIC_OK ||
+        leme_public_put_int(b, record, LEME_PUBLIC_TEXT("sdr_brightness"),
+                            (int64_t)output->sdr_brightness) != LEME_PUBLIC_OK)
       return leme_public_builder_status(b);
   }
   *out = record;

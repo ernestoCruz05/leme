@@ -113,6 +113,8 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("fullscreen_covers", COVERS, false, true, NULL, SENSITIVE,
                  ALWAYS, "config_writes",
                  "Layers covered by a fullscreen view"),
+    PUBLIC_FIELD("renderer", RENDERER, false, true, NULL, SENSITIVE, ALWAYS,
+                 NULL, "Renderer requested for the next start"),
     PUBLIC_FIELD("titlebar", TITLEBAR, false, true, NULL, SENSITIVE, ALWAYS,
                  NULL, "Desktop titlebar colors, font and buttons"))
 PUBLIC_SCHEMA(
@@ -264,7 +266,12 @@ PUBLIC_SCHEMA(
                  "How the accelerometer sits relative to the panel"),
     PUBLIC_FIELD("rotate_allow", CONFIG_TRANSFORMS, false, false, NULL,
                  SENSITIVE, ALWAYS, NULL,
-                 "Orientations automatic rotation may pick"))
+                 "Orientations automatic rotation may pick"),
+    PUBLIC_FIELD("hdr", BOOLEAN, false, false, NULL, SENSITIVE, ALWAYS, NULL,
+                 "True drives the output in BT.2020 and PQ when it can"),
+    PUBLIC_FIELD("sdr_brightness", SDR_BRIGHTNESS, false, false, "cd/m²",
+                 SENSITIVE, ALWAYS, NULL,
+                 "Brightness of SDR white on the output while HDR is on"))
 PUBLIC_SCHEMA(CONFIGURED_MODE, "configured_mode", false,
               PUBLIC_FIELD("width", POSITIVE_INT, false, true, "physical_px",
                            SENSITIVE, ALWAYS, NULL, "Requested physical width"),

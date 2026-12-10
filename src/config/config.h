@@ -42,6 +42,9 @@ struct leme_keyboard_layout {
 #define LEME_ROTATE_DELAY_DEFAULT 500
 #define LEME_ROTATE_DELAY_MAX 5000
 #define LEME_ROTATE_ALLOW_ALL 0xfu
+#define LEME_SDR_BRIGHTNESS_DEFAULT 203
+#define LEME_SDR_BRIGHTNESS_MIN 80
+#define LEME_SDR_BRIGHTNESS_MAX 1000
 
 enum leme_adaptive_sync {
   LEME_ADAPTIVE_SYNC_OFF,
@@ -70,6 +73,8 @@ struct leme_output_config {
   uint32_t rotate_delay;
   enum leme_rotate_mount rotate_mount;
   uint32_t rotate_allow;
+  bool hdr;
+  uint32_t sdr_brightness;
 };
 
 enum leme_secondary_gpu {
@@ -351,6 +356,13 @@ enum leme_fullscreen_coverage {
   LEME_FULLSCREEN_COVERS_OVERLAY,
 };
 
+enum leme_renderer_choice {
+  LEME_RENDERER_AUTO,
+  LEME_RENDERER_GLES2,
+  LEME_RENDERER_VULKAN,
+  LEME_RENDERER_PIXMAN,
+};
+
 enum leme_banner_position {
   LEME_BANNER_TOP,
   LEME_BANNER_BOTTOM,
@@ -448,6 +460,7 @@ struct leme_config {
   double opacity_active;
   double opacity_inactive;
   enum leme_fullscreen_coverage fullscreen_covers;
+  enum leme_renderer_choice renderer;
   struct leme_animation_settings animation[LEME_ANIMATION_EVENT_COUNT];
   struct leme_workspace_animation_settings workspace_animation;
   struct leme_tag_settings tag_defaults;
