@@ -212,11 +212,16 @@ void leme_view_configure(struct leme_view *view, struct leme_box box) {
     wlr_xdg_toplevel_set_size(view->xdg_toplevel, box.width, box.height);
   } else if (view != NULL && view->kind == LEME_VIEW_XWAYLAND &&
              view->xwayland_surface != NULL) {
-    wlr_xwayland_surface_configure(view->xwayland_surface,
-                                   leme_view_xwayland_coordinate(box.x),
-                                   leme_view_xwayland_coordinate(box.y),
-                                   leme_view_xwayland_dimension(box.width),
-                                   leme_view_xwayland_dimension(box.height));
+    struct wlr_xwayland_surface *surface = view->xwayland_surface;
+    const int16_t x = leme_view_xwayland_coordinate(box.x);
+    const int16_t y = leme_view_xwayland_coordinate(box.y);
+    const uint16_t width = leme_view_xwayland_dimension(box.width);
+    const uint16_t height = leme_view_xwayland_dimension(box.height);
+
+    if (!surface->override_redirect || surface->x != x || surface->y != y ||
+        surface->width != width || surface->height != height) {
+      wlr_xwayland_surface_configure(surface, x, y, width, height);
+    }
     view->configured_box = box;
     view->configured_box_valid = true;
   }
