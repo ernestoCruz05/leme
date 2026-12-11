@@ -363,10 +363,13 @@ leme_output_build_persistent(struct leme_server *server,
       head->state.scale = plan->entry.scale;
       head->state.transform = leme_output_transform(plan->entry.transform);
       head->state.adaptive_sync_enabled =
-          plan->output->wlr_output->adaptive_sync_supported &&
-          (plan->entry.adaptive_sync == LEME_ADAPTIVE_SYNC_ON ||
-           (plan->entry.adaptive_sync == LEME_ADAPTIVE_SYNC_FULLSCREEN &&
-            leme_output_has_fullscreen(plan->output)));
+          plan->output->wlr_output->adaptive_sync_supported
+              ? plan->entry.adaptive_sync == LEME_ADAPTIVE_SYNC_ON ||
+                    (plan->entry.adaptive_sync ==
+                         LEME_ADAPTIVE_SYNC_FULLSCREEN &&
+                     leme_output_has_fullscreen(plan->output))
+              : plan->output->wlr_output->adaptive_sync_status ==
+                    WLR_OUTPUT_ADAPTIVE_SYNC_ENABLED;
     }
   }
   if (leme_output_heads_overlap(configuration)) {
