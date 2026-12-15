@@ -213,8 +213,11 @@ void leme_view_configure(struct leme_view *view, struct leme_box box) {
   } else if (view != NULL && view->kind == LEME_VIEW_XWAYLAND &&
              view->xwayland_surface != NULL) {
     struct wlr_xwayland_surface *surface = view->xwayland_surface;
-    const int16_t x = leme_view_xwayland_coordinate(box.x);
-    const int16_t y = leme_view_xwayland_coordinate(box.y);
+    const bool parked = view->mapped && view->x11_parked;
+    const int16_t x =
+        leme_view_xwayland_coordinate(parked ? LEME_VIEW_X11_PARK : box.x);
+    const int16_t y =
+        leme_view_xwayland_coordinate(parked ? LEME_VIEW_X11_PARK : box.y);
     const uint16_t width = leme_view_xwayland_dimension(box.width);
     const uint16_t height = leme_view_xwayland_dimension(box.height);
 

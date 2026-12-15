@@ -290,8 +290,13 @@ static void leme_xwayland_handle_request_configure(struct wl_listener *listener,
     leme_view_configure(view, view->box);
   } else if (leme_view_geometry_owner(view) == LEME_VIEW_GEOMETRY_FLOATING &&
              !leme_view_is_placed(view) && !view->fullscreen) {
-    view->box = leme_xwayland_requested_box(
-        wrapper, leme_render_view_frame_box(view, requested));
+    struct leme_box frame = leme_render_view_frame_box(view, requested);
+
+    if (view->x11_parked) {
+      frame.x = view->box.x;
+      frame.y = view->box.y;
+    }
+    view->box = leme_xwayland_requested_box(wrapper, frame);
     leme_render_view_set_box(view, view->box);
   } else {
     leme_view_configure(view, leme_render_view_content_box(view, view->box));
@@ -464,29 +469,20 @@ static void leme_xwayland_handle_set_geometry(struct wl_listener *listener,
       wl_container_of(listener, wrapper, set_geometry);
 
   (void)data;
-  if (leme_xwayland_geometry_is_echo(wrapper)) {
+  if (!wrapper->view->mapped || !wrapper->view->unmanaged ||
+      leme_xwayland_geometry_is_echo(wrapper) ||
+      leme_xwayland_geometry_storm(wrapper)) {
     return;
   }
-  if (leme_xwayland_geometry_storm(wrapper)) {
-    return;
-  }
-  if (wrapper->view->mapped &&
-      leme_view_geometry_owner(wrapper->view) == LEME_VIEW_GEOMETRY_CONTAINER) {
-    leme_xwayland_reassert_geometry(wrapper);
-    return;
-  }
-  if (wrapper->view->mapped && (leme_view_geometry_owner(wrapper->view) ==
-                                LEME_VIEW_GEOMETRY_FLOATING)) {
-    wrapper->view->box = leme_xwayland_requested_box(
-        wrapper, leme_render_view_frame_box(
-                     wrapper->view, (struct leme_box){
-                                        .x = wrapper->xsurface->x,
-                                        .y = wrapper->xsurface->y,
-                                        .width = wrapper->xsurface->width,
-                                        .height = wrapper->xsurface->height,
-                                    }));
-    leme_render_view_set_box(wrapper->view, wrapper->view->box);
-  }
+  wrapper->view->box = leme_xwayland_requested_box(
+      wrapper, leme_render_view_frame_box(
+                   wrapper->view, (struct leme_box){
+                                      .x = wrapper->xsurface->x,
+                                      .y = wrapper->xsurface->y,
+                                      .width = wrapper->xsurface->width,
+                                      .height = wrapper->xsurface->height,
+                                  }));
+  leme_render_view_set_box(wrapper->view, wrapper->view->box);
 }
 
 static void leme_xwayland_handle_set_title(struct wl_listener *listener,

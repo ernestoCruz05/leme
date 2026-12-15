@@ -12,6 +12,8 @@
 #include <wayland-server-core.h>
 #include <wlr/types/wlr_xdg_shell.h>
 
+#define LEME_VIEW_X11_PARK (-32000)
+
 struct leme_container;
 struct leme_output;
 struct leme_decoration_window;
@@ -108,6 +110,7 @@ struct leme_view {
   struct leme_box deferred_configure_box;
   struct leme_box configured_box;
   bool configured_box_valid;
+  bool x11_parked;
   uint64_t geometry_window_ms;
   uint32_t geometry_events;
   bool geometry_storm;

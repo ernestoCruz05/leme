@@ -495,8 +495,18 @@ void leme_render_view_popup_destroy(struct leme_view_popup *popup) {
 }
 
 void leme_render_set_view_visible(struct leme_view *view, bool visible) {
+  const bool parked = view->kind == LEME_VIEW_XWAYLAND && view->mapped &&
+                      !view->unmanaged && !view->fullscreen &&
+                      (!visible || leme_view_is_minimized(view));
+
   if (!visible || leme_view_is_minimized(view)) {
     leme_desk_buttons_invalidate_view(view);
+  }
+  if (view->x11_parked != parked) {
+    view->x11_parked = parked;
+    if (view->configured_box_valid) {
+      leme_view_configure(view, view->configured_box);
+    }
   }
   if (view->render_tree != NULL) {
     wlr_scene_node_set_enabled(&view->render_tree->node,
