@@ -25,6 +25,7 @@ style {
 | `border_width` | pixels | `0` | border thickness |
 | `border_active` | `#RRGGBB` or `#RRGGBBAA` | `#296bb8` | border of the focused window |
 | `border_inactive` | `#RRGGBB` or `#RRGGBBAA` | `#3a3a3a` | border of other windows |
+| `border_shader` | a [shader](shaders.md) name or `none` | `none` | draws every border through that shader |
 | `opacity_active` | `0.0` to `1.0` | `1.0` | opacity of the focused window |
 | `opacity_inactive` | `0.0` to `1.0` | `1.0` | opacity of other windows |
 | `corner_radius` | pixels | `0` | rounded corners, see [effects](#effects) |

@@ -51,7 +51,7 @@ index 00000000..8a286712
 +
 +#endif
 diff --git a/include/render/gles2.h b/include/render/gles2.h
-index 6b852dcb..5490d7f0 100644
+index 6b852dcb..e4b59e33 100644
 --- a/include/render/gles2.h
 +++ b/include/render/gles2.h
 @@ -14,6 +14,7 @@
@@ -142,39 +142,163 @@ index 6b852dcb..5490d7f0 100644
  };
  
  struct wlr_gles2_buffer {
+@@ -108,6 +146,8 @@ struct wlr_gles2_buffer {
+ 	GLuint rbo;
+ 	GLuint fbo;
+ 	GLuint tex;
++	GLuint shade_tex;
++	GLuint shade_fbo;
+ 
+ 	struct wlr_addon addon;
+ };
+@@ -139,8 +179,47 @@ struct wlr_gles2_render_pass {
+ 	struct wlr_gles2_render_timer *timer;
+ 	struct wlr_drm_syncobj_timeline *signal_timeline;
+ 	uint64_t signal_point;
++	struct timespec start;
++	GLuint fbo;
++	struct wlr_render_shader_draw shader;
+ };
+ 
++struct wlr_gles2_user_program {
++	GLuint program;
++	GLint proj;
++	GLint tex_proj;
++	GLint tex;
++	GLint values;
++	GLint pos_a;
++	GLint pos_d;
++	GLint dst;
++	GLint aux;
++	GLint time;
++	GLint progress;
++	GLint alpha;
++	GLint corner_radius;
++	GLint border_thickness;
++	GLint half_size;
++	GLint mask_offset;
++	GLint mask_scale;
++	GLint pos_attrib;
++};
++
++struct wlr_gles2_user_shader {
++	struct wlr_render_shader base;
++	struct wlr_gles2_renderer *renderer;
++	struct wlr_gles2_user_program programs[3];
++};
++
++struct wlr_render_shader *gles2_create_shader(struct wlr_renderer *renderer,
++	const struct wlr_render_shader_source *source, char **error);
++struct wlr_gles2_user_shader *gles2_get_user_shader(struct wlr_render_shader *shader);
++const struct wlr_gles2_user_program *gles2_user_program(
++	struct wlr_gles2_user_shader *shader, GLenum target, bool has_alpha);
++void gles2_set_user_uniforms(const struct wlr_gles2_user_program *program,
++	const struct wlr_render_shader_draw *draw, const struct wlr_box *box,
++	const float aux[static 4], const struct timespec *start);
++
+ bool is_gles2_pixel_format_supported(const struct wlr_gles2_renderer *renderer,
+ 	const struct wlr_gles2_pixel_format *format);
+ const struct wlr_gles2_pixel_format *get_gles2_format_from_drm(uint32_t fmt);
+@@ -171,6 +250,7 @@ void pop_gles2_debug(struct wlr_gles2_renderer *renderer);
+ 
+ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *buffer,
+ 	struct wlr_egl_context *prev_ctx, struct wlr_gles2_render_timer *timer,
+-	struct wlr_drm_syncobj_timeline *signal_timeline, uint64_t signal_point);
++	struct wlr_drm_syncobj_timeline *signal_timeline, uint64_t signal_point,
++	const struct wlr_render_shader_draw *shader);
+ 
+ #endif
+diff --git a/include/render/shader.h b/include/render/shader.h
+new file mode 100644
+index 00000000..8bd859d7
+--- /dev/null
++++ b/include/render/shader.h
+@@ -0,0 +1,27 @@
++#ifndef RENDER_SHADER_H
++#define RENDER_SHADER_H
++
++#include <stdio.h>
++#include <wlr/render/shader.h>
++
++struct wlr_render_shader_impl {
++	void (*destroy)(struct wlr_render_shader *shader);
++};
++
++void wlr_render_shader_init(struct wlr_render_shader *shader,
++	const struct wlr_render_shader_impl *impl, struct wlr_renderer *renderer,
++	const struct wlr_render_shader_source *source);
++float render_shader_time(const struct wlr_render_shader *shader,
++	const struct timespec *now);
++int64_t render_shader_tick(const struct wlr_render_shader *shader,
++	const struct timespec *now);
++int64_t render_shader_until_tick(const struct wlr_render_shader *shader,
++	const struct timespec *now);
++void render_shader_mapping(const struct wlr_render_shader_draw *draw,
++	const struct wlr_box *fallback, float a[static 4], float d[static 4]);
++void render_shader_write_values(FILE *stream,
++	const struct wlr_render_shader_source *source);
++void render_shader_write_value_loads(FILE *stream,
++	const struct wlr_render_shader_source *source);
++
++#endif
 diff --git a/include/render/vulkan.h b/include/render/vulkan.h
-index f96619f2..84a3e616 100644
+index f96619f2..b135538e 100644
 --- a/include/render/vulkan.h
 +++ b/include/render/vulkan.h
-@@ -12,6 +12,7 @@
+@@ -4,17 +4,21 @@
+ #include <stdint.h>
+ #include <string.h>
+ #include <stdbool.h>
++#include <time.h>
+ #include <vulkan/vulkan.h>
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/render/wlr_texture.h>
+ #include <wlr/render/color.h>
+ #include <wlr/render/drm_format_set.h>
  #include <wlr/render/interface.h>
++#include <wlr/render/shader.h>
  #include <wlr/util/addon.h>
  #include "util/rect_union.h"
 +#include "render/blur.h"
  
  struct wlr_vk_descriptor_pool;
  struct wlr_vk_texture;
-@@ -166,6 +167,9 @@ enum wlr_vk_texture_transform {
++struct wlr_vk_user_shader;
+ 
+ struct wlr_vk_instance {
+ 	VkInstance instance;
+@@ -128,6 +132,7 @@ bool vulkan_format_is_ycbcr(const struct wlr_vk_format *format);
+ 
+ struct wlr_vk_pipeline_layout_key {
+ 	enum wlr_scale_filter_mode filter_mode;
++	bool user;
+ 
+ 	// for YCbCr pipelines only
+ 	struct {
+@@ -166,6 +171,10 @@ enum wlr_vk_texture_transform {
  enum wlr_vk_shader_source {
  	WLR_VK_SHADER_SOURCE_TEXTURE,
  	WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
 +	WLR_VK_SHADER_SOURCE_BLUR_DOWN,
 +	WLR_VK_SHADER_SOURCE_BLUR_UP,
 +	WLR_VK_SHADER_SOURCE_BLUR_FINISH,
++	WLR_VK_SHADER_SOURCE_USER,
  };
  
  // Constants used to pick the color transform for the blend-to-output
-@@ -186,6 +190,9 @@ struct wlr_vk_pipeline_key {
+@@ -186,6 +195,11 @@ struct wlr_vk_pipeline_key {
  
  	// only used if source is texture
  	enum wlr_vk_texture_transform texture_transform;
 +
 +	bool rounded;
 +	bool blur_encode;
++	struct wlr_vk_user_shader *user;
++	enum wlr_vk_output_transform output_transform;
  };
  
  struct wlr_vk_pipeline {
-@@ -224,6 +231,16 @@ struct wlr_vk_render_buffer_out {
+@@ -224,6 +238,16 @@ struct wlr_vk_render_buffer_out {
  	bool transitioned;
  };
  
@@ -191,12 +315,14 @@ index f96619f2..84a3e616 100644
  // Renderer-internal representation of an wlr_buffer imported for rendering.
  struct wlr_vk_render_buffer {
  	struct wlr_buffer *wlr_buffer;
-@@ -262,14 +279,22 @@ struct wlr_vk_render_buffer {
+@@ -262,14 +286,24 @@ struct wlr_vk_render_buffer {
  		VkDeviceMemory blend_memory;
  		VkDescriptorSet blend_descriptor_set;
  		struct wlr_vk_descriptor_pool *blend_attachment_pool;
 +		VkDescriptorSet blend_sampled_descriptor_set;
 +		struct wlr_vk_descriptor_pool *blend_sampled_pool;
++		VkDescriptorSet blend_user_descriptor_set;
++		struct wlr_vk_descriptor_pool *blend_user_pool;
  		bool blend_transitioned;
  	} two_pass;
 +
@@ -214,7 +340,7 @@ index f96619f2..84a3e616 100644
  
  struct wlr_vk_command_buffer {
  	VkCommandBuffer vk;
-@@ -302,6 +327,9 @@ struct wlr_vk_renderer {
+@@ -302,6 +336,9 @@ struct wlr_vk_renderer {
  	VkShaderModule tex_frag_module;
  	VkShaderModule quad_frag_module;
  	VkShaderModule output_module;
@@ -224,7 +350,19 @@ index f96619f2..84a3e616 100644
  
  	struct wl_list pipeline_layouts; // struct wlr_vk_pipeline_layout.link
  
-@@ -368,6 +396,27 @@ struct wlr_vk_frag_texture_pcr_data {
+@@ -339,6 +376,11 @@ struct wlr_vk_renderer {
+ 
+ 	struct wl_list color_transforms; // wlr_vk_color_transform.link
+ 
++	VkDescriptorSetLayout user_ds_layout;
++	size_t last_user_pool_size;
++	struct wl_list user_descriptor_pools;
++	struct wl_list user_shaders;
++
+ 	// Pool of command buffers
+ 	struct wlr_vk_command_buffer command_buffers[VULKAN_COMMAND_BUFFERS_CAP];
+ 
+@@ -368,6 +410,55 @@ struct wlr_vk_frag_texture_pcr_data {
  	float matrix[4][4]; // only a 3x3 subset is used
  	float alpha;
  	float luminance_multiplier;
@@ -241,6 +379,34 @@ index f96619f2..84a3e616 100644
 +	float border_thickness;
 +};
 +
++struct wlr_vk_frag_user_pcr_data {
++	float matrix[4][4];
++	float alpha;
++	float luminance_multiplier;
++	float corner_center[2];
++	float corner_half_size[2];
++	float corner_radius;
++	float border_thickness;
++	float pos_a[4];
++	float pos_d[4];
++	float aux[4];
++	float time;
++	float progress;
++};
++
++struct wlr_vk_user_shader {
++	struct wlr_render_shader base;
++	struct wlr_vk_renderer *renderer;
++	VkShaderModule module;
++	VkBuffer values_buffer;
++	VkDeviceMemory values_memory;
++	VkDescriptorSet values_ds;
++	struct wlr_vk_descriptor_pool *values_pool;
++	bool uploaded;
++	uint64_t uploaded_serial;
++	struct wl_list link;
++};
++
 +struct wlr_vk_frag_blur_pcr_data {
 +	float bounds[4];
 +	float halfpixel[2];
@@ -252,6 +418,32 @@ index f96619f2..84a3e616 100644
  };
  
  struct wlr_vk_frag_output_pcr_data {
+@@ -433,6 +524,8 @@ struct wlr_vk_render_pass {
+ 	uint64_t signal_point;
+ 
+ 	struct wl_array textures; // struct wlr_vk_render_pass_texture
++	struct timespec start;
++	struct wlr_render_shader_draw output_shader;
+ };
+ 
+ struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *renderer,
+@@ -457,6 +550,16 @@ struct wlr_vk_descriptor_pool *vulkan_alloc_texture_ds(
+ // (for freeing it later).
+ struct wlr_vk_descriptor_pool *vulkan_alloc_blend_ds(
+ 	struct wlr_vk_renderer *renderer, VkDescriptorSet *ds);
++struct wlr_vk_descriptor_pool *vulkan_alloc_user_ds(
++	struct wlr_vk_renderer *renderer, VkDescriptorSet *ds);
++
++bool vulkan_shader_compile(const struct wlr_render_shader_source *source,
++	uint32_t **words, size_t *size, char **error);
++struct wlr_render_shader *vulkan_create_shader(struct wlr_renderer *renderer,
++	const struct wlr_render_shader_source *source, char **error);
++struct wlr_vk_user_shader *vulkan_get_user_shader(struct wlr_render_shader *shader);
++void vulkan_upload_shader_values(struct wlr_vk_renderer *renderer,
++	VkCommandBuffer cb);
+ 
+ // Frees the given descriptor set from the pool its pool.
+ void vulkan_free_ds(struct wlr_vk_renderer *renderer,
 diff --git a/include/wlr/meson.build b/include/wlr/meson.build
 index 5d25a577..e48c3259 100644
 --- a/include/wlr/meson.build
@@ -264,11 +456,49 @@ index 5d25a577..e48c3259 100644
 +if not meson.is_subproject()
 +	install_headers(conf_h, ver_h, subdir: versioned_name / 'wlr')
 +endif
+diff --git a/include/wlr/render/interface.h b/include/wlr/render/interface.h
+index 89f6de97..36d6bf61 100644
+--- a/include/wlr/render/interface.h
++++ b/include/wlr/render/interface.h
+@@ -15,6 +15,7 @@
+ #include <wlr/render/wlr_texture.h>
+ #include <wlr/types/wlr_output.h>
+ #include <wlr/render/dmabuf.h>
++#include <wlr/render/shader.h>
+ 
+ struct wlr_box;
+ struct wlr_fbox;
+@@ -31,6 +32,8 @@ struct wlr_renderer_impl {
+ 	struct wlr_render_pass *(*begin_buffer_pass)(struct wlr_renderer *renderer,
+ 		struct wlr_buffer *buffer, const struct wlr_buffer_pass_options *options);
+ 	struct wlr_render_timer *(*render_timer_create)(struct wlr_renderer *renderer);
++	struct wlr_render_shader *(*create_shader)(struct wlr_renderer *renderer,
++		const struct wlr_render_shader_source *source, char **error);
+ };
+ 
+ void wlr_renderer_init(struct wlr_renderer *renderer,
 diff --git a/include/wlr/render/pass.h b/include/wlr/render/pass.h
-index 61ab7713..a97038c1 100644
+index 61ab7713..cd247ad7 100644
 --- a/include/wlr/render/pass.h
 +++ b/include/wlr/render/pass.h
-@@ -111,6 +111,11 @@ struct wlr_render_texture_options {
+@@ -13,6 +13,7 @@
+ #include <stdint.h>
+ #include <wayland-server-core.h>
+ #include <wlr/render/color.h>
++#include <wlr/render/shader.h>
+ #include <wlr/util/box.h>
+ 
+ struct wlr_renderer;
+@@ -46,6 +47,8 @@ struct wlr_buffer_pass_options {
+ 	 */
+ 	struct wlr_drm_syncobj_timeline *signal_timeline;
+ 	uint64_t signal_point;
++
++	struct wlr_render_shader_draw shader;
+ };
+ 
+ /**
+@@ -111,6 +114,12 @@ struct wlr_render_texture_options {
  	enum wlr_color_range color_range;
  	/* Default: 1.0 */
  	const float *luminance_multiplier;
@@ -277,18 +507,99 @@ index 61ab7713..a97038c1 100644
 +	const float *backdrop_blur_alpha;
 +	const pixman_region32_t *backdrop_blur_clip;
 +	const struct wlr_box *corner_box;
++	struct wlr_render_shader_draw shader;
  
  	/* Wait for a timeline synchronization point before texturing.
  	 *
-@@ -145,6 +150,8 @@ struct wlr_render_rect_options {
+@@ -145,6 +154,9 @@ struct wlr_render_rect_options {
  	struct wlr_box box;
  	/* Source color */
  	struct wlr_render_color color;
 +	const float *corner_radius;
 +	const float *border_thickness;
++	struct wlr_render_shader_draw shader;
  	/* Clip region, leave NULL to disable clipping */
  	const pixman_region32_t *clip;
  	/* Blend mode */
+diff --git a/include/wlr/render/shader.h b/include/wlr/render/shader.h
+new file mode 100644
+index 00000000..fb89cea2
+--- /dev/null
++++ b/include/wlr/render/shader.h
+@@ -0,0 +1,73 @@
++/*
++ * This an unstable interface of wlroots. No guarantees are made regarding the
++ * future consistency of this API.
++ */
++#ifndef WLR_USE_UNSTABLE
++#error "Add -DWLR_USE_UNSTABLE to enable unstable wlroots features"
++#endif
++
++#ifndef WLR_RENDER_SHADER_H
++#define WLR_RENDER_SHADER_H
++
++#include <stdbool.h>
++#include <stddef.h>
++#include <stdint.h>
++#include <time.h>
++#include <wayland-server-protocol.h>
++#include <wlr/util/box.h>
++
++struct wlr_renderer;
++struct wlr_render_shader_impl;
++
++enum wlr_render_shader_kind {
++	WLR_RENDER_SHADER_WINDOW,
++	WLR_RENDER_SHADER_BORDER,
++	WLR_RENDER_SHADER_OUTPUT,
++};
++
++#define WLR_RENDER_SHADER_MAX_VALUES 16
++
++struct wlr_render_shader_value {
++	const char *name;
++	bool color;
++};
++
++struct wlr_render_shader_source {
++	enum wlr_render_shader_kind kind;
++	const char *code;
++	const struct wlr_render_shader_value *values;
++	size_t value_count;
++	bool animate;
++	uint32_t fps;
++};
++
++struct wlr_render_shader {
++	const struct wlr_render_shader_impl *impl;
++	struct wlr_renderer *renderer;
++	enum wlr_render_shader_kind kind;
++	bool animate;
++	uint32_t fps;
++	size_t value_count;
++	float values[WLR_RENDER_SHADER_MAX_VALUES][4];
++	uint64_t values_serial;
++	struct timespec created;
++	size_t n_refs;
++};
++
++struct wlr_render_shader_draw {
++	struct wlr_render_shader *shader;
++	struct wlr_box box;
++	enum wl_output_transform transform;
++	float progress;
++};
++
++struct wlr_render_shader *wlr_render_shader_create(struct wlr_renderer *renderer,
++	const struct wlr_render_shader_source *source, char **error);
++bool wlr_render_shader_check(const struct wlr_render_shader_source *source,
++	char **error);
++struct wlr_render_shader *wlr_render_shader_ref(struct wlr_render_shader *shader);
++void wlr_render_shader_unref(struct wlr_render_shader *shader);
++void wlr_render_shader_set_value(struct wlr_render_shader *shader,
++	size_t index, const float value[static 4]);
++
++#endif
 diff --git a/include/wlr/render/vulkan.h b/include/wlr/render/vulkan.h
 index 50f8c558..5f477911 100644
 --- a/include/wlr/render/vulkan.h
@@ -314,10 +625,18 @@ index 4485b369..18885c94 100644
  
  /**
 diff --git a/include/wlr/types/wlr_scene.h b/include/wlr/types/wlr_scene.h
-index 6c627b1f..7d57e24f 100644
+index 6c627b1f..dc3ee2fd 100644
 --- a/include/wlr/types/wlr_scene.h
 +++ b/include/wlr/types/wlr_scene.h
-@@ -117,6 +117,7 @@ struct wlr_scene {
+@@ -30,6 +30,7 @@
+ 
+ struct wlr_output;
+ struct wlr_output_layout;
++struct wlr_render_shader;
+ struct wlr_output_layout_output;
+ struct wlr_xdg_surface;
+ struct wlr_layer_surface_v1;
+@@ -117,6 +118,7 @@ struct wlr_scene {
  		bool direct_scanout;
  		bool calculate_visibility;
  		bool highlight_transparent_region;
@@ -325,16 +644,18 @@ index 6c627b1f..7d57e24f 100644
  	} WLR_PRIVATE;
  };
  
-@@ -143,6 +144,8 @@ struct wlr_scene_rect {
+@@ -143,6 +145,10 @@ struct wlr_scene_rect {
  	struct wlr_scene_node node;
  	int width, height;
  	float color[4];
 +	float corner_radius;
 +	float border_thickness;
++	struct wlr_render_shader *shader;
++	uint64_t shader_serial;
  };
  
  struct wlr_scene_outputs_update_event {
-@@ -188,6 +191,11 @@ struct wlr_scene_buffer {
+@@ -188,6 +194,14 @@ struct wlr_scene_buffer {
  	struct wlr_scene_output *primary_output;
  
  	float opacity;
@@ -343,10 +664,13 @@ index 6c627b1f..7d57e24f 100644
 +	float backdrop_blur_alpha;
 +	struct wlr_box corner_box;
 +	bool has_corner_box;
++	struct wlr_render_shader *shader;
++	uint64_t shader_serial;
++	float shader_progress;
  	enum wlr_scale_filter_mode filter_mode;
  	struct wlr_fbox src_box;
  	int dst_width, dst_height;
-@@ -232,6 +240,10 @@ struct wlr_scene_output {
+@@ -232,6 +246,10 @@ struct wlr_scene_output {
  
  	int x, y;
  
@@ -357,17 +681,32 @@ index 6c627b1f..7d57e24f 100644
  	struct {
  		struct wl_signal destroy;
  	} events;
-@@ -469,6 +481,9 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
+@@ -251,6 +269,11 @@ struct wlr_scene_output {
+ 		bool prev_scanout;
+ 
+ 		bool gamma_lut_changed;
++		bool shader_animating;
++		struct timespec shader_time;
++		struct wl_event_source *shader_timer;
++		struct wlr_render_shader *shader;
++		uint64_t shader_serial;
+ 		struct wlr_gamma_control_v1 *gamma_lut;
+ 		struct wlr_color_transform *gamma_lut_color_transform;
+ 
+@@ -469,6 +492,12 @@ void wlr_scene_rect_set_size(struct wlr_scene_rect *rect, int width, int height)
   */
  void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[static 4]);
  
++void wlr_scene_rect_set_shader(struct wlr_scene_rect *rect,
++	struct wlr_render_shader *shader);
++
 +void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect *rect,
 +	float radius, float thickness);
 +
  /**
   * Add a node displaying a buffer to the scene-graph.
   *
-@@ -554,6 +569,18 @@ void wlr_scene_buffer_set_transform(struct wlr_scene_buffer *scene_buffer,
+@@ -554,6 +583,24 @@ void wlr_scene_buffer_set_transform(struct wlr_scene_buffer *scene_buffer,
  void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
  	float opacity);
  
@@ -383,15 +722,24 @@ index 6c627b1f..7d57e24f 100644
 +void wlr_scene_buffer_set_corner_box(struct wlr_scene_buffer *scene_buffer,
 +	const struct wlr_box *box);
 +
++void wlr_scene_buffer_set_shader(struct wlr_scene_buffer *scene_buffer,
++	struct wlr_render_shader *shader);
++
++void wlr_scene_buffer_set_shader_progress(struct wlr_scene_buffer *scene_buffer,
++	float progress);
++
  /**
  * Sets the filter mode to use when scaling the buffer
  */
-@@ -595,6 +622,9 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output);
+@@ -595,6 +642,12 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output);
  void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
  	int lx, int ly);
  
 +void wlr_scene_output_set_zoom(struct wlr_scene_output *scene_output,
 +	float factor, double focus_lx, double focus_ly, const struct wlr_box *zone);
++
++void wlr_scene_output_set_shader(struct wlr_scene_output *scene_output,
++	struct wlr_render_shader *shader);
 +
  struct wlr_scene_output_state_options {
  	struct wlr_scene_timer *timer;
@@ -511,13 +859,39 @@ index 00000000..279924a4
 +	}
 +	return true;
 +}
+diff --git a/render/gles2/meson.build b/render/gles2/meson.build
+index a16ec406..82434bce 100644
+--- a/render/gles2/meson.build
++++ b/render/gles2/meson.build
+@@ -13,6 +13,7 @@ wlr_files += files(
+ 	'pass.c',
+ 	'pixel_format.c',
+ 	'renderer.c',
++	'shader.c',
+ 	'texture.c',
+ )
+ 
 diff --git a/render/gles2/pass.c b/render/gles2/pass.c
-index a70ea132..0655d7f7 100644
+index a70ea132..14956eff 100644
 --- a/render/gles2/pass.c
 +++ b/render/gles2/pass.c
-@@ -28,14 +28,7 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+@@ -19,6 +19,8 @@ static struct wlr_gles2_render_pass *get_render_pass(struct wlr_render_pass *wlr
+ 	return pass;
+ }
+ 
++static void draw_output_shader(struct wlr_gles2_render_pass *pass);
++
+ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+ 	struct wlr_gles2_render_pass *pass = get_render_pass(wlr_pass);
+ 	struct wlr_gles2_renderer *renderer = pass->buffer->renderer;
+@@ -27,15 +29,12 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+ 
  	push_gles2_debug(renderer);
  
++	if (pass->shader.shader != NULL) {
++		draw_output_shader(pass);
++	}
++
  	if (timer) {
 -		// clear disjoint flag
 -		GLint64 disjoint;
@@ -531,7 +905,7 @@ index a70ea132..0655d7f7 100644
  		clock_gettime(CLOCK_MONOTONIC, &timer->cpu_end);
  	}
  
-@@ -66,7 +59,9 @@ out:
+@@ -66,7 +65,9 @@ out:
  	glBindFramebuffer(GL_FRAMEBUFFER, 0);
  
  	pop_gles2_debug(renderer);
@@ -542,7 +916,7 @@ index a70ea132..0655d7f7 100644
  
  	wlr_drm_syncobj_timeline_unref(pass->signal_timeline);
  	wlr_buffer_unlock(pass->buffer->buffer);
-@@ -164,6 +159,272 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
+@@ -164,6 +165,272 @@ static void setup_blending(enum wlr_render_blend_mode mode) {
  	}
  }
  
@@ -692,7 +1066,7 @@ index a70ea132..0655d7f7 100644
 +	}
 +
 +	if (!blur_scratch_ensure(renderer, span.width, span.height, target->format)) {
-+		glBindFramebuffer(GL_FRAMEBUFFER, gles2_buffer_get_fbo(pass->buffer));
++		glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
 +		glViewport(0, 0, fb_width, fb_height);
 +		return;
 +	}
@@ -707,7 +1081,7 @@ index a70ea132..0655d7f7 100644
 +			blur_level_size(renderer->blur_scratch.height, i);
 +	}
 +
-+	glBindFramebuffer(GL_FRAMEBUFFER, gles2_buffer_get_fbo(pass->buffer));
++	glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
 +	glBindTexture(GL_TEXTURE_2D, renderer->blur_scratch.tex[0]);
 +	glCopyTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, span.x, span.y,
 +		span.width, span.height);
@@ -722,7 +1096,7 @@ index a70ea132..0655d7f7 100644
 +			i, i - 1, params->offset);
 +	}
 +
-+	glBindFramebuffer(GL_FRAMEBUFFER, gles2_buffer_get_fbo(pass->buffer));
++	glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
 +	glViewport(0, 0, fb_width, fb_height);
 +	setup_blending(WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
 +
@@ -779,7 +1153,7 @@ index a70ea132..0655d7f7 100644
 +		return;
 +	}
 +
-+	glBindFramebuffer(GL_FRAMEBUFFER, gles2_buffer_get_fbo(pass->buffer));
++	glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
 +	GLint alpha_bits = 0;
 +	glGetIntegerv(GL_ALPHA_BITS, &alpha_bits);
 +	target.format = alpha_bits > 0 ? GL_RGBA : GL_RGB;
@@ -815,11 +1189,12 @@ index a70ea132..0655d7f7 100644
  static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  		const struct wlr_render_texture_options *options) {
  	struct wlr_gles2_render_pass *pass = get_render_pass(wlr_pass);
-@@ -223,7 +484,23 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -223,10 +490,33 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  		}
  	}
  
 -	setup_blending(!texture->has_alpha && alpha == 1.0 ?
+-		WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
 +	float corner_radius = options->corner_radius != NULL ?
 +		*options->corner_radius : 0.0f;
 +	const struct wlr_box *corner_box = options->corner_box != NULL ?
@@ -835,22 +1210,60 @@ index a70ea132..0655d7f7 100644
 +				*options->backdrop_blur_alpha : 1.0f,
 +			corner_radius, corner_box);
 +	}
+ 
+-	glUseProgram(shader->program);
++	const struct wlr_gles2_user_program *user = NULL;
++	if (options->shader.shader != NULL) {
++		assert(options->shader.shader->kind == WLR_RENDER_SHADER_WINDOW);
++		user = gles2_user_program(gles2_get_user_shader(options->shader.shader),
++			texture->target, texture->has_alpha);
++	}
 +
-+	setup_blending(!texture->has_alpha && alpha == 1.0 && corner_radius <= 0.0f ?
- 		WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
++	setup_blending(user == NULL && !texture->has_alpha && alpha == 1.0 &&
++		corner_radius <= 0.0f ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode);
++
++	glUseProgram(user != NULL ? user->program : shader->program);
  
- 	glUseProgram(shader->program);
-@@ -244,6 +521,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	glActiveTexture(GL_TEXTURE0);
+ 	glBindTexture(texture->target, texture->tex);
+@@ -242,12 +532,30 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 		break;
+ 	}
  
- 	glUniform1i(shader->tex, 0);
- 	glUniform1f(shader->alpha, alpha);
-+	glUniform1f(shader->corner_radius, corner_radius);
-+	set_corner_mask(shader->mask_offset, shader->mask_scale, shader->half_size,
-+		&dst_box, corner_box);
- 	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
- 	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+-	glUniform1i(shader->tex, 0);
+-	glUniform1f(shader->alpha, alpha);
+-	set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
+-	set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
+-
+-	render(&dst_box, options->clip, shader->pos_attrib);
++	if (user != NULL) {
++		const float aux[4] = {
++			1.0f / (float)options->texture->width,
++			1.0f / (float)options->texture->height,
++		};
++		glUniform1i(user->tex, 0);
++		glUniform1f(user->alpha, alpha);
++		glUniform1f(user->corner_radius, corner_radius);
++		set_corner_mask(user->mask_offset, user->mask_scale, user->half_size,
++			&dst_box, corner_box);
++		set_proj_matrix(user->proj, pass->projection_matrix, &dst_box);
++		set_tex_matrix(user->tex_proj, options->transform, &src_fbox);
++		gles2_set_user_uniforms(user, &options->shader, &dst_box, aux, &pass->start);
++		render(&dst_box, options->clip, user->pos_attrib);
++	} else {
++		glUniform1i(shader->tex, 0);
++		glUniform1f(shader->alpha, alpha);
++		glUniform1f(shader->corner_radius, corner_radius);
++		set_corner_mask(shader->mask_offset, shader->mask_scale, shader->half_size,
++			&dst_box, corner_box);
++		set_proj_matrix(shader->proj, pass->projection_matrix, &dst_box);
++		set_tex_matrix(shader->tex_proj, options->transform, &src_fbox);
++		render(&dst_box, options->clip, shader->pos_attrib);
++	}
  
-@@ -263,10 +543,17 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+ 	glBindTexture(texture->target, 0);
+ 	pop_gles2_debug(renderer);
+@@ -263,10 +571,46 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  	struct wlr_buffer *wlr_buffer = pass->buffer->buffer;
  	wlr_render_rect_options_get_box(options, wlr_buffer, &box);
  
@@ -861,6 +1274,35 @@ index a70ea132..0655d7f7 100644
 +	bool rounded = corner_radius > 0.0f || border_thickness > 0.0f;
 +
  	push_gles2_debug(renderer);
++	if (options->shader.shader != NULL) {
++		assert(options->shader.shader->kind == WLR_RENDER_SHADER_BORDER);
++		const struct wlr_gles2_user_program *user = gles2_user_program(
++			gles2_get_user_shader(options->shader.shader), GL_TEXTURE_2D, true);
++		struct wlr_fbox unit_box = {
++			.x = 0, .y = 0, .width = 1, .height = 1,
++		};
++		float a = color->a;
++		const float aux[4] = {
++			a > 0.0f ? color->r / a : 0.0f,
++			a > 0.0f ? color->g / a : 0.0f,
++			a > 0.0f ? color->b / a : 0.0f,
++			a,
++		};
++
++		setup_blending(WLR_RENDER_BLEND_MODE_PREMULTIPLIED);
++		glUseProgram(user->program);
++		set_proj_matrix(user->proj, pass->projection_matrix, &box);
++		set_tex_matrix(user->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &unit_box);
++		glUniform1f(user->corner_radius, corner_radius);
++		glUniform1f(user->border_thickness, border_thickness);
++		glUniform2f(user->half_size, (float)box.width / 2.0f,
++			(float)box.height / 2.0f);
++		gles2_set_user_uniforms(user, &options->shader, &box, aux, &pass->start);
++		render(&box, options->clip, user->pos_attrib);
++		pop_gles2_debug(renderer);
++		return;
++	}
++
  	enum wlr_render_blend_mode blend_mode =
 -		color->a == 1.0 ? WLR_RENDER_BLEND_MODE_NONE : options->blend_mode;
 -	if (blend_mode == WLR_RENDER_BLEND_MODE_NONE &&
@@ -870,7 +1312,7 @@ index a70ea132..0655d7f7 100644
  			options->clip == NULL &&
  			box.x == 0 && box.y == 0 &&
  			box.width == wlr_buffer->width &&
-@@ -274,10 +561,20 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -274,10 +618,20 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  		glClearColor(color->r, color->g, color->b, color->a);
  		glClear(GL_COLOR_BUFFER_BIT);
  	} else {
@@ -891,21 +1333,123 @@ index a70ea132..0655d7f7 100644
  		render(&box, options->clip, renderer->shaders.quad.pos_attrib);
  	}
  
-@@ -344,6 +641,12 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
- 	push_gles2_debug(renderer);
- 	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
+@@ -303,9 +657,41 @@ static const char *reset_status_str(GLenum status) {
+ 	}
+ }
  
++static void draw_output_shader(struct wlr_gles2_render_pass *pass) {
++	struct wlr_buffer *wlr_buffer = pass->buffer->buffer;
++	const struct wlr_gles2_user_program *user = gles2_user_program(
++		gles2_get_user_shader(pass->shader.shader), GL_TEXTURE_2D, true);
++	struct wlr_box box = {
++		.width = wlr_buffer->width,
++		.height = wlr_buffer->height,
++	};
++	struct wlr_fbox unit_box = { .width = 1, .height = 1 };
++	const float aux[4] = {
++		1.0f / (float)box.width,
++		1.0f / (float)box.height,
++	};
++
++	glBindFramebuffer(GL_FRAMEBUFFER, gles2_buffer_get_fbo(pass->buffer));
++	glViewport(0, 0, box.width, box.height);
++	glDisable(GL_SCISSOR_TEST);
++	setup_blending(WLR_RENDER_BLEND_MODE_NONE);
++	glUseProgram(user->program);
++	glActiveTexture(GL_TEXTURE0);
++	glBindTexture(GL_TEXTURE_2D, pass->buffer->shade_tex);
++	glUniform1i(user->tex, 0);
++	glUniform1f(user->alpha, 1.0f);
++	glUniform1f(user->corner_radius, 0.0f);
++	set_proj_matrix(user->proj, pass->projection_matrix, &box);
++	set_tex_matrix(user->tex_proj, WL_OUTPUT_TRANSFORM_NORMAL, &unit_box);
++	gles2_set_user_uniforms(user, &pass->shader, &box, aux, &pass->start);
++	render(&box, NULL, user->pos_attrib);
++	glBindTexture(GL_TEXTURE_2D, 0);
++}
++
+ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *buffer,
+ 		struct wlr_egl_context *prev_ctx, struct wlr_gles2_render_timer *timer,
+-		struct wlr_drm_syncobj_timeline *signal_timeline, uint64_t signal_point) {
++		struct wlr_drm_syncobj_timeline *signal_timeline, uint64_t signal_point,
++		const struct wlr_render_shader_draw *shader) {
+ 	struct wlr_gles2_renderer *renderer = buffer->renderer;
+ 	struct wlr_buffer *wlr_buffer = buffer->buffer;
+ 
+@@ -323,6 +709,41 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
+ 		return NULL;
+ 	}
+ 
++	if (shader->shader == NULL && buffer->shade_fbo != 0) {
++		glDeleteFramebuffers(1, &buffer->shade_fbo);
++		glDeleteTextures(1, &buffer->shade_tex);
++		buffer->shade_fbo = 0;
++		buffer->shade_tex = 0;
++	}
++
++	if (shader->shader != NULL && buffer->shade_fbo == 0) {
++		push_gles2_debug(renderer);
++		glGenTextures(1, &buffer->shade_tex);
++		glBindTexture(GL_TEXTURE_2D, buffer->shade_tex);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
++		glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
++		glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, wlr_buffer->width,
++			wlr_buffer->height, 0, GL_RGBA, GL_UNSIGNED_BYTE, NULL);
++		glBindTexture(GL_TEXTURE_2D, 0);
++		glGenFramebuffers(1, &buffer->shade_fbo);
++		glBindFramebuffer(GL_FRAMEBUFFER, buffer->shade_fbo);
++		glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0,
++			GL_TEXTURE_2D, buffer->shade_tex, 0);
++		GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
++		glBindFramebuffer(GL_FRAMEBUFFER, 0);
++		pop_gles2_debug(renderer);
++		if (status != GL_FRAMEBUFFER_COMPLETE) {
++			wlr_log(WLR_ERROR, "Failed to create the output shader FBO");
++			glDeleteFramebuffers(1, &buffer->shade_fbo);
++			glDeleteTextures(1, &buffer->shade_tex);
++			buffer->shade_fbo = 0;
++			buffer->shade_tex = 0;
++			return NULL;
++		}
++	}
++
+ 	struct wlr_gles2_render_pass *pass = calloc(1, sizeof(*pass));
+ 	if (pass == NULL) {
+ 		return NULL;
+@@ -333,6 +754,11 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
+ 	pass->buffer = buffer;
+ 	pass->timer = timer;
+ 	pass->prev_ctx = *prev_ctx;
++	pass->fbo = shader->shader != NULL ? buffer->shade_fbo : buffer->fbo;
++	if (shader->shader != NULL) {
++		assert(shader->shader->kind == WLR_RENDER_SHADER_OUTPUT);
++		pass->shader = *shader;
++	}
+ 	if (signal_timeline != NULL) {
+ 		pass->signal_timeline = wlr_drm_syncobj_timeline_ref(signal_timeline);
+ 		pass->signal_point = signal_point;
+@@ -340,9 +766,16 @@ struct wlr_gles2_render_pass *begin_gles2_buffer_pass(struct wlr_gles2_buffer *b
+ 
+ 	matrix_projection(pass->projection_matrix, wlr_buffer->width, wlr_buffer->height,
+ 		WL_OUTPUT_TRANSFORM_FLIPPED_180);
++	clock_gettime(CLOCK_MONOTONIC, &pass->start);
+ 
+ 	push_gles2_debug(renderer);
+-	glBindFramebuffer(GL_FRAMEBUFFER, fbo);
++	glBindFramebuffer(GL_FRAMEBUFFER, pass->fbo);
++
 +	if (timer) {
 +		GLint64 disjoint;
 +		renderer->procs.glGetInteger64vEXT(GL_GPU_DISJOINT_EXT, &disjoint);
 +		renderer->procs.glBeginQueryEXT(GL_TIME_ELAPSED_EXT, timer->id);
 +	}
-+
+ 
  	glViewport(0, 0, wlr_buffer->width, wlr_buffer->height);
  	glBlendFunc(GL_ONE, GL_ONE_MINUS_SRC_ALPHA);
- 	glDisable(GL_SCISSOR_TEST);
 diff --git a/render/gles2/renderer.c b/render/gles2/renderer.c
-index e362daee..e14746d7 100644
+index e362daee..1380f59e 100644
 --- a/render/gles2/renderer.c
 +++ b/render/gles2/renderer.c
 @@ -5,6 +5,7 @@
@@ -926,7 +1470,16 @@ index e362daee..e14746d7 100644
  
  static const struct wlr_renderer_impl renderer_impl;
  static const struct wlr_render_timer_impl render_timer_impl;
-@@ -219,6 +223,13 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
+@@ -62,6 +66,8 @@ static void destroy_buffer(struct wlr_gles2_buffer *buffer) {
+ 	glDeleteFramebuffers(1, &buffer->fbo);
+ 	glDeleteRenderbuffers(1, &buffer->rbo);
+ 	glDeleteTextures(1, &buffer->tex);
++	glDeleteFramebuffers(1, &buffer->shade_fbo);
++	glDeleteTextures(1, &buffer->shade_tex);
+ 
+ 	pop_gles2_debug(buffer->renderer);
+ 
+@@ -219,6 +225,13 @@ static void gles2_destroy(struct wlr_renderer *wlr_renderer) {
  	glDeleteProgram(renderer->shaders.tex_rgba.program);
  	glDeleteProgram(renderer->shaders.tex_rgbx.program);
  	glDeleteProgram(renderer->shaders.tex_ext.program);
@@ -940,7 +1493,17 @@ index e362daee..e14746d7 100644
  	pop_gles2_debug(renderer);
  
  	if (renderer->exts.KHR_debug) {
-@@ -317,13 +328,11 @@ static int gles2_get_render_time(struct wlr_render_timer *wlr_timer) {
+@@ -259,7 +272,8 @@ static struct wlr_render_pass *gles2_begin_buffer_pass(struct wlr_renderer *wlr_
+ 	}
+ 
+ 	struct wlr_gles2_render_pass *pass = begin_gles2_buffer_pass(buffer,
+-		&prev_ctx, timer, options->signal_timeline, options->signal_point);
++		&prev_ctx, timer, options->signal_timeline, options->signal_point,
++		&options->shader);
+ 	if (!pass) {
+ 		return NULL;
+ 	}
+@@ -317,13 +331,11 @@ static int gles2_get_render_time(struct wlr_render_timer *wlr_timer) {
  	GLint64 disjoint;
  	renderer->procs.glGetInteger64vEXT(GL_GPU_DISJOINT_EXT, &disjoint);
  	if (disjoint) {
@@ -957,7 +1520,7 @@ index e362daee..e14746d7 100644
  		GL_QUERY_RESULT_AVAILABLE_EXT, &available);
  	if (!available) {
  		wlr_log(WLR_ERROR, "timer was read too early, gpu isn't done!");
-@@ -331,14 +340,12 @@ static int gles2_get_render_time(struct wlr_render_timer *wlr_timer) {
+@@ -331,14 +343,12 @@ static int gles2_get_render_time(struct wlr_render_timer *wlr_timer) {
  		return -1;
  	}
  
@@ -975,7 +1538,15 @@ index e362daee..e14746d7 100644
  }
  
  static void gles2_render_timer_destroy(struct wlr_render_timer *wlr_timer) {
-@@ -466,6 +473,29 @@ error:
+@@ -359,6 +369,7 @@ static const struct wlr_renderer_impl renderer_impl = {
+ 	.get_drm_fd = gles2_get_drm_fd,
+ 	.texture_from_buffer = gles2_texture_from_buffer,
+ 	.begin_buffer_pass = gles2_begin_buffer_pass,
++	.create_shader = gles2_create_shader,
+ 	.render_timer_create = gles2_render_timer_create,
+ };
+ 
+@@ -466,6 +477,29 @@ error:
  	return 0;
  }
  
@@ -1005,7 +1576,7 @@ index e362daee..e14746d7 100644
  static bool check_gl_ext(const char *exts, const char *ext) {
  	size_t extlen = strlen(ext);
  	const char *end = exts + strlen(exts);
-@@ -609,7 +639,9 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -609,7 +643,9 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  		load_gl_proc(&renderer->procs.glGenQueriesEXT, "glGenQueriesEXT");
  		load_gl_proc(&renderer->procs.glDeleteQueriesEXT, "glDeleteQueriesEXT");
  		load_gl_proc(&renderer->procs.glQueryCounterEXT, "glQueryCounterEXT");
@@ -1016,7 +1587,7 @@ index e362daee..e14746d7 100644
  		load_gl_proc(&renderer->procs.glGetQueryObjectui64vEXT, "glGetQueryObjectui64vEXT");
  		if (eglGetProcAddress("glGetInteger64vEXT")) {
  			load_gl_proc(&renderer->procs.glGetInteger64vEXT, "glGetInteger64vEXT");
-@@ -639,7 +671,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -639,7 +675,14 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  		goto error;
  	}
  	renderer->shaders.quad.proj = glGetUniformLocation(prog, "proj");
@@ -1031,7 +1602,7 @@ index e362daee..e14746d7 100644
  	renderer->shaders.quad.pos_attrib = glGetAttribLocation(prog, "pos");
  
  	renderer->shaders.tex_rgba.program = prog =
-@@ -651,6 +690,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -651,6 +694,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  	renderer->shaders.tex_rgba.tex_proj = glGetUniformLocation(prog, "tex_proj");
  	renderer->shaders.tex_rgba.tex = glGetUniformLocation(prog, "tex");
  	renderer->shaders.tex_rgba.alpha = glGetUniformLocation(prog, "alpha");
@@ -1042,7 +1613,7 @@ index e362daee..e14746d7 100644
  	renderer->shaders.tex_rgba.pos_attrib = glGetAttribLocation(prog, "pos");
  
  	renderer->shaders.tex_rgbx.program = prog =
-@@ -662,6 +705,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -662,6 +709,10 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  	renderer->shaders.tex_rgbx.tex_proj = glGetUniformLocation(prog, "tex_proj");
  	renderer->shaders.tex_rgbx.tex = glGetUniformLocation(prog, "tex");
  	renderer->shaders.tex_rgbx.alpha = glGetUniformLocation(prog, "alpha");
@@ -1053,7 +1624,7 @@ index e362daee..e14746d7 100644
  	renderer->shaders.tex_rgbx.pos_attrib = glGetAttribLocation(prog, "pos");
  
  	if (renderer->exts.OES_egl_image_external) {
-@@ -674,9 +721,22 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
+@@ -674,9 +725,22 @@ struct wlr_renderer *wlr_gles2_renderer_create(struct wlr_egl *egl) {
  		renderer->shaders.tex_ext.tex_proj = glGetUniformLocation(prog, "tex_proj");
  		renderer->shaders.tex_ext.tex = glGetUniformLocation(prog, "tex");
  		renderer->shaders.tex_ext.alpha = glGetUniformLocation(prog, "alpha");
@@ -1076,7 +1647,7 @@ index e362daee..e14746d7 100644
  	pop_gles2_debug(renderer);
  
  	wlr_egl_unset_current(renderer->egl);
-@@ -697,6 +757,9 @@ error:
+@@ -697,6 +761,9 @@ error:
  	glDeleteProgram(renderer->shaders.tex_rgba.program);
  	glDeleteProgram(renderer->shaders.tex_rgbx.program);
  	glDeleteProgram(renderer->shaders.tex_ext.program);
@@ -1086,6 +1657,356 @@ index e362daee..e14746d7 100644
  
  	pop_gles2_debug(renderer);
  
+diff --git a/render/gles2/shader.c b/render/gles2/shader.c
+new file mode 100644
+index 00000000..6d6505bd
+--- /dev/null
++++ b/render/gles2/shader.c
+@@ -0,0 +1,344 @@
++#include <assert.h>
++#include <GLES2/gl2.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wlr/util/log.h>
++#include "render/egl.h"
++#include "render/gles2.h"
++#include "render/shader.h"
++
++#include "common_vert_src.h"
++
++enum gles2_user_variant {
++	GLES2_USER_RGBA,
++	GLES2_USER_RGBX,
++	GLES2_USER_EXTERNAL,
++	GLES2_USER_BORDER,
++};
++
++static const char frag_head[] =
++	"#ifdef GL_FRAGMENT_PRECISION_HIGH\n"
++	"precision highp float;\n"
++	"#else\n"
++	"precision mediump float;\n"
++	"#endif\n"
++	"varying vec2 v_texcoord;\n"
++	"varying vec2 v_pos;\n"
++	"uniform vec4 leme_values[16];\n"
++	"uniform vec4 leme_u_pos_a;\n"
++	"uniform vec4 leme_u_pos_d;\n"
++	"uniform vec4 leme_u_dst;\n"
++	"uniform vec4 leme_u_aux;\n"
++	"uniform float leme_u_time;\n"
++	"uniform float leme_u_progress;\n"
++	"uniform float leme_u_alpha;\n"
++	"uniform float leme_u_corner_radius;\n"
++	"uniform float leme_u_border_thickness;\n"
++	"uniform vec2 leme_u_half_size;\n"
++	"uniform vec2 leme_u_mask_offset;\n"
++	"uniform vec2 leme_u_mask_scale;\n"
++	"vec2 leme_pos;\n"
++	"vec2 leme_size;\n"
++	"vec2 leme_texel;\n"
++	"vec4 leme_color;\n"
++	"float leme_time;\n"
++	"float leme_progress;\n";
++
++static const char window_head[] =
++	"vec4 leme_texture(vec2 uv) {\n"
++	"\tvec4 c = texture2D(leme_tex, uv);\n"
++	"#ifdef LEME_RGBX\n"
++	"\tc.a = 1.0;\n"
++	"#endif\n"
++	"\treturn c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);\n"
++	"}\n";
++
++static const char helpers[] =
++	"float leme_rounded_box(vec2 p, vec2 b, float r) {\n"
++	"\tvec2 q = abs(p) - b + r;\n"
++	"\treturn min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
++	"}\n"
++	"void main() {\n"
++	"\tvec2 leme_buffer = leme_u_dst.xy + v_pos * leme_u_dst.zw;\n"
++	"\tleme_pos = mat2(leme_u_pos_a.xy, leme_u_pos_a.zw) * leme_buffer +\n"
++	"\t\tleme_u_pos_d.xy;\n"
++	"\tleme_size = leme_u_pos_d.zw;\n"
++	"\tleme_time = leme_u_time;\n"
++	"\tleme_progress = leme_u_progress;\n";
++
++static const char window_main[] =
++	"\tleme_texel = leme_u_aux.xy;\n"
++	"\tleme_color = vec4(0.0);\n"
++	"\tvec4 leme_c = shade(v_texcoord);\n"
++	"\tfloat leme_a = clamp(leme_c.a, 0.0, 1.0);\n"
++	"\tfloat leme_coverage = 1.0;\n"
++	"\tif (leme_u_corner_radius > 0.0) {\n"
++	"\t\tvec2 leme_p = leme_u_mask_offset + v_pos * leme_u_mask_scale;\n"
++	"\t\tleme_coverage = clamp(0.5 - leme_rounded_box(leme_p,\n"
++	"\t\t\tleme_u_half_size, leme_u_corner_radius), 0.0, 1.0);\n"
++	"\t}\n"
++	"\tgl_FragColor = vec4(leme_c.rgb * leme_a, leme_a) * leme_u_alpha *\n"
++	"\t\tleme_coverage;\n"
++	"}\n";
++
++static const char border_main[] =
++	"\tleme_texel = vec2(0.0);\n"
++	"\tleme_color = leme_u_aux;\n"
++	"\tvec4 leme_c = shade(v_texcoord);\n"
++	"\tfloat leme_a = clamp(leme_c.a, 0.0, 1.0);\n"
++	"\tfloat leme_coverage = 1.0;\n"
++	"\tif (leme_u_corner_radius > 0.0 || leme_u_border_thickness > 0.0) {\n"
++	"\t\tvec2 leme_p = (v_texcoord - 0.5) * 2.0 * leme_u_half_size;\n"
++	"\t\tleme_coverage = clamp(0.5 - leme_rounded_box(leme_p,\n"
++	"\t\t\tleme_u_half_size, leme_u_corner_radius), 0.0, 1.0);\n"
++	"\t\tif (leme_u_border_thickness > 0.0) {\n"
++	"\t\t\tvec2 leme_inner = leme_u_half_size - vec2(leme_u_border_thickness);\n"
++	"\t\t\tfloat leme_inner_radius = max(leme_u_corner_radius -\n"
++	"\t\t\t\tleme_u_border_thickness, 0.0);\n"
++	"\t\t\tleme_coverage *= clamp(0.5 + leme_rounded_box(leme_p,\n"
++	"\t\t\t\tleme_inner, leme_inner_radius), 0.0, 1.0);\n"
++	"\t\t}\n"
++	"\t}\n"
++	"\tgl_FragColor = vec4(leme_c.rgb * leme_a, leme_a) * leme_coverage;\n"
++	"}\n";
++
++static char *wrap_source(const struct wlr_render_shader_source *source,
++		enum gles2_user_variant variant) {
++	char *text = NULL;
++	size_t length = 0;
++	FILE *stream = open_memstream(&text, &length);
++	if (stream == NULL) {
++		return NULL;
++	}
++
++	if (variant == GLES2_USER_EXTERNAL) {
++		fputs("#extension GL_OES_EGL_image_external : require\n", stream);
++	}
++	if (variant == GLES2_USER_RGBX) {
++		fputs("#define LEME_RGBX\n", stream);
++	}
++	fputs(frag_head, stream);
++	switch (variant) {
++	case GLES2_USER_RGBA:
++	case GLES2_USER_RGBX:
++		fputs("uniform sampler2D leme_tex;\n", stream);
++		fputs(window_head, stream);
++		break;
++	case GLES2_USER_EXTERNAL:
++		fputs("uniform samplerExternalOES leme_tex;\n", stream);
++		fputs(window_head, stream);
++		break;
++	case GLES2_USER_BORDER:
++		break;
++	}
++	render_shader_write_values(stream, source);
++	fprintf(stream, "#line 1\n%s\n", source->code);
++	fputs(helpers, stream);
++	render_shader_write_value_loads(stream, source);
++	fputs(variant == GLES2_USER_BORDER ? border_main : window_main, stream);
++
++	if (fclose(stream) != 0) {
++		free(text);
++		return NULL;
++	}
++	return text;
++}
++
++static char *shader_log(GLuint shader) {
++	GLint length = 0;
++	glGetShaderiv(shader, GL_INFO_LOG_LENGTH, &length);
++	if (length <= 1) {
++		return strdup("the shader did not compile");
++	}
++	char *log = calloc((size_t)length, 1);
++	if (log != NULL) {
++		glGetShaderInfoLog(shader, length, NULL, log);
++	}
++	return log;
++}
++
++static char *program_log(GLuint program) {
++	GLint length = 0;
++	glGetProgramiv(program, GL_INFO_LOG_LENGTH, &length);
++	if (length <= 1) {
++		return strdup("the shader did not link");
++	}
++	char *log = calloc((size_t)length, 1);
++	if (log != NULL) {
++		glGetProgramInfoLog(program, length, NULL, log);
++	}
++	return log;
++}
++
++static GLuint compile(GLenum type, const char *src, char **error) {
++	GLuint shader = glCreateShader(type);
++	glShaderSource(shader, 1, &src, NULL);
++	glCompileShader(shader);
++
++	GLint ok = GL_FALSE;
++	glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
++	if (ok == GL_FALSE) {
++		*error = shader_log(shader);
++		glDeleteShader(shader);
++		return 0;
++	}
++	return shader;
++}
++
++static bool link_user_program(struct wlr_gles2_user_program *program,
++		const struct wlr_render_shader_source *source,
++		enum gles2_user_variant variant, char **error) {
++	char *frag_src = wrap_source(source, variant);
++	if (frag_src == NULL) {
++		*error = strdup("out of memory");
++		return false;
++	}
++
++	GLuint vert = compile(GL_VERTEX_SHADER, common_vert_src, error);
++	if (vert == 0) {
++		free(frag_src);
++		return false;
++	}
++	GLuint frag = compile(GL_FRAGMENT_SHADER, frag_src, error);
++	free(frag_src);
++	if (frag == 0) {
++		glDeleteShader(vert);
++		return false;
++	}
++
++	GLuint prog = glCreateProgram();
++	glAttachShader(prog, vert);
++	glAttachShader(prog, frag);
++	glLinkProgram(prog);
++	glDetachShader(prog, vert);
++	glDetachShader(prog, frag);
++	glDeleteShader(vert);
++	glDeleteShader(frag);
++
++	GLint ok = GL_FALSE;
++	glGetProgramiv(prog, GL_LINK_STATUS, &ok);
++	if (ok == GL_FALSE) {
++		*error = program_log(prog);
++		glDeleteProgram(prog);
++		return false;
++	}
++
++	*program = (struct wlr_gles2_user_program){
++		.program = prog,
++		.proj = glGetUniformLocation(prog, "proj"),
++		.tex_proj = glGetUniformLocation(prog, "tex_proj"),
++		.tex = glGetUniformLocation(prog, "leme_tex"),
++		.values = glGetUniformLocation(prog, "leme_values"),
++		.pos_a = glGetUniformLocation(prog, "leme_u_pos_a"),
++		.pos_d = glGetUniformLocation(prog, "leme_u_pos_d"),
++		.dst = glGetUniformLocation(prog, "leme_u_dst"),
++		.aux = glGetUniformLocation(prog, "leme_u_aux"),
++		.time = glGetUniformLocation(prog, "leme_u_time"),
++		.progress = glGetUniformLocation(prog, "leme_u_progress"),
++		.alpha = glGetUniformLocation(prog, "leme_u_alpha"),
++		.corner_radius = glGetUniformLocation(prog, "leme_u_corner_radius"),
++		.border_thickness = glGetUniformLocation(prog, "leme_u_border_thickness"),
++		.half_size = glGetUniformLocation(prog, "leme_u_half_size"),
++		.mask_offset = glGetUniformLocation(prog, "leme_u_mask_offset"),
++		.mask_scale = glGetUniformLocation(prog, "leme_u_mask_scale"),
++		.pos_attrib = glGetAttribLocation(prog, "pos"),
++	};
++	return true;
++}
++
++static const struct wlr_render_shader_impl shader_impl;
++
++struct wlr_gles2_user_shader *gles2_get_user_shader(struct wlr_render_shader *base) {
++	assert(base->impl == &shader_impl);
++	struct wlr_gles2_user_shader *shader = wl_container_of(base, shader, base);
++	return shader;
++}
++
++static void delete_programs(struct wlr_gles2_user_shader *shader) {
++	for (size_t i = 0; i < sizeof(shader->programs) / sizeof(shader->programs[0]); i++) {
++		glDeleteProgram(shader->programs[i].program);
++	}
++}
++
++static void shader_destroy(struct wlr_render_shader *base) {
++	struct wlr_gles2_user_shader *shader = gles2_get_user_shader(base);
++	struct wlr_egl_context prev_ctx;
++	wlr_egl_make_current(shader->renderer->egl, &prev_ctx);
++	delete_programs(shader);
++	wlr_egl_restore_context(&prev_ctx);
++	free(shader);
++}
++
++static const struct wlr_render_shader_impl shader_impl = {
++	.destroy = shader_destroy,
++};
++
++struct wlr_render_shader *gles2_create_shader(struct wlr_renderer *wlr_renderer,
++		const struct wlr_render_shader_source *source, char **error) {
++	struct wlr_gles2_renderer *renderer = gles2_get_renderer(wlr_renderer);
++	struct wlr_gles2_user_shader *shader = calloc(1, sizeof(*shader));
++	if (shader == NULL) {
++		*error = strdup("out of memory");
++		return NULL;
++	}
++	wlr_render_shader_init(&shader->base, &shader_impl, wlr_renderer, source);
++	shader->renderer = renderer;
++
++	struct wlr_egl_context prev_ctx;
++	wlr_egl_make_current(renderer->egl, &prev_ctx);
++	bool ok = true;
++	if (source->kind == WLR_RENDER_SHADER_BORDER) {
++		ok = link_user_program(&shader->programs[0], source,
++			GLES2_USER_BORDER, error);
++	} else if (source->kind == WLR_RENDER_SHADER_OUTPUT) {
++		ok = link_user_program(&shader->programs[GLES2_USER_RGBA], source,
++			GLES2_USER_RGBA, error);
++	} else {
++		ok = link_user_program(&shader->programs[GLES2_USER_RGBA], source,
++				GLES2_USER_RGBA, error) &&
++			link_user_program(&shader->programs[GLES2_USER_RGBX], source,
++				GLES2_USER_RGBX, error) &&
++			(!renderer->exts.OES_egl_image_external ||
++				link_user_program(&shader->programs[GLES2_USER_EXTERNAL],
++					source, GLES2_USER_EXTERNAL, error));
++	}
++	if (!ok) {
++		delete_programs(shader);
++		wlr_egl_restore_context(&prev_ctx);
++		free(shader);
++		return NULL;
++	}
++	wlr_egl_restore_context(&prev_ctx);
++	return &shader->base;
++}
++
++const struct wlr_gles2_user_program *gles2_user_program(
++		struct wlr_gles2_user_shader *shader, GLenum target, bool has_alpha) {
++	if (shader->base.kind == WLR_RENDER_SHADER_BORDER) {
++		return &shader->programs[0];
++	}
++	switch (target) {
++	case GL_TEXTURE_2D:
++		return &shader->programs[has_alpha ? GLES2_USER_RGBA : GLES2_USER_RGBX];
++	case GL_TEXTURE_EXTERNAL_OES:
++		return &shader->programs[GLES2_USER_EXTERNAL];
++	}
++	abort();
++}
++
++void gles2_set_user_uniforms(const struct wlr_gles2_user_program *program,
++		const struct wlr_render_shader_draw *draw, const struct wlr_box *box,
++		const float aux[static 4], const struct timespec *start) {
++	float pos_a[4], pos_d[4];
++	render_shader_mapping(draw, box, pos_a, pos_d);
++	glUniform4fv(program->values, WLR_RENDER_SHADER_MAX_VALUES,
++		&draw->shader->values[0][0]);
++	glUniform4fv(program->pos_a, 1, pos_a);
++	glUniform4fv(program->pos_d, 1, pos_d);
++	glUniform4f(program->dst, (float)box->x, (float)box->y,
++		(float)box->width, (float)box->height);
++	glUniform4fv(program->aux, 1, aux);
++	glUniform1f(program->time, render_shader_time(draw->shader, start));
++	glUniform1f(program->progress, draw->progress);
++}
 diff --git a/render/gles2/shaders/blur_down.frag b/render/gles2/shaders/blur_down.frag
 new file mode 100644
 index 00000000..ea3bd8c2
@@ -1366,7 +2287,7 @@ index ae40ad53..0e476e27 100644
 +	gl_FragColor = vec4(texture2D(tex, v_texcoord).rgb, 1.0) * alpha * corner_alpha();
  }
 diff --git a/render/meson.build b/render/meson.build
-index 517d76bf..503b6e43 100644
+index 517d76bf..28fcf115 100644
 --- a/render/meson.build
 +++ b/render/meson.build
 @@ -6,6 +6,7 @@ elif 'auto' in renderers and get_option('auto_features').disabled()
@@ -1377,6 +2298,14 @@ index 517d76bf..503b6e43 100644
  	'color.c',
  	'dmabuf.c',
  	'drm_format_set.c',
+@@ -13,6 +14,7 @@ wlr_files += files(
+ 	'drm_syncobj.c',
+ 	'pass.c',
+ 	'pixel_format.c',
++	'shader.c',
+ 	'swapchain.c',
+ 	'wlr_renderer.c',
+ 	'wlr_texture.c',
 diff --git a/render/pixman/pass.c b/render/pixman/pass.c
 index af738bb4..da3200c6 100644
 --- a/render/pixman/pass.c
@@ -1596,11 +2525,345 @@ index af738bb4..da3200c6 100644
  }
  
  static const struct wlr_render_pass_impl render_pass_impl = {
+diff --git a/render/shader.c b/render/shader.c
+new file mode 100644
+index 00000000..7bbe0522
+--- /dev/null
++++ b/render/shader.c
+@@ -0,0 +1,157 @@
++#include <assert.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wlr/config.h>
++#include <wlr/render/interface.h>
++#include <wlr/render/wlr_renderer.h>
++#include "render/shader.h"
++#if WLR_HAS_VULKAN_RENDERER
++#include "render/vulkan.h"
++#endif
++
++void wlr_render_shader_init(struct wlr_render_shader *shader,
++		const struct wlr_render_shader_impl *impl, struct wlr_renderer *renderer,
++		const struct wlr_render_shader_source *source) {
++	assert(source->value_count <= WLR_RENDER_SHADER_MAX_VALUES);
++	*shader = (struct wlr_render_shader){
++		.impl = impl,
++		.renderer = renderer,
++		.kind = source->kind,
++		.animate = source->animate,
++		.fps = source->fps,
++		.value_count = source->value_count,
++		.n_refs = 1,
++	};
++	clock_gettime(CLOCK_MONOTONIC, &shader->created);
++}
++
++struct wlr_render_shader *wlr_render_shader_create(struct wlr_renderer *renderer,
++		const struct wlr_render_shader_source *source, char **error) {
++	*error = NULL;
++	if (renderer->impl->create_shader == NULL) {
++		*error = strdup("this renderer cannot run shaders");
++		return NULL;
++	}
++	return renderer->impl->create_shader(renderer, source, error);
++}
++
++bool wlr_render_shader_check(const struct wlr_render_shader_source *source,
++		char **error) {
++	*error = NULL;
++#if WLR_HAS_VULKAN_RENDERER
++	uint32_t *words = NULL;
++	size_t size = 0;
++	if (!vulkan_shader_compile(source, &words, &size, error)) {
++		return false;
++	}
++	free(words);
++#endif
++	return true;
++}
++
++struct wlr_render_shader *wlr_render_shader_ref(struct wlr_render_shader *shader) {
++	shader->n_refs++;
++	return shader;
++}
++
++void wlr_render_shader_unref(struct wlr_render_shader *shader) {
++	if (shader == NULL) {
++		return;
++	}
++	assert(shader->n_refs > 0);
++	shader->n_refs--;
++	if (shader->n_refs == 0) {
++		shader->impl->destroy(shader);
++	}
++}
++
++void wlr_render_shader_set_value(struct wlr_render_shader *shader,
++		size_t index, const float value[static 4]) {
++	assert(index < shader->value_count);
++	memcpy(shader->values[index], value, sizeof(shader->values[index]));
++	shader->values_serial++;
++}
++
++static int64_t shader_period(const struct wlr_render_shader *shader) {
++	assert(shader->fps > 0);
++	return 1000000000 / (int64_t)shader->fps;
++}
++
++static int64_t shader_elapsed(const struct wlr_render_shader *shader,
++		const struct timespec *now) {
++	return (int64_t)(now->tv_sec - shader->created.tv_sec) * 1000000000 +
++		(now->tv_nsec - shader->created.tv_nsec);
++}
++
++int64_t render_shader_tick(const struct wlr_render_shader *shader,
++		const struct timespec *now) {
++	int64_t elapsed = shader_elapsed(shader, now);
++	return elapsed < 0 ? -1 : elapsed / shader_period(shader);
++}
++
++int64_t render_shader_until_tick(const struct wlr_render_shader *shader,
++		const struct timespec *now) {
++	return (render_shader_tick(shader, now) + 1) * shader_period(shader) -
++		shader_elapsed(shader, now);
++}
++
++float render_shader_time(const struct wlr_render_shader *shader,
++		const struct timespec *now) {
++	if (!shader->animate) {
++		return 0.0f;
++	}
++	if (shader->fps > 0) {
++		return (float)((double)(render_shader_tick(shader, now) *
++			shader_period(shader)) / 1e9);
++	}
++	return (float)(now->tv_sec - shader->created.tv_sec) +
++		(float)(now->tv_nsec - shader->created.tv_nsec) / 1e9f;
++}
++
++static void transform_point(enum wl_output_transform transform, int width,
++		int height, int x, int y, float point[static 2]) {
++	struct wlr_box image;
++	wlr_box_transform(&image, &(struct wlr_box){ .x = x, .y = y },
++		transform, width, height);
++	point[0] = (float)image.x;
++	point[1] = (float)image.y;
++}
++
++void render_shader_mapping(const struct wlr_render_shader_draw *draw,
++		const struct wlr_box *fallback, float a[static 4], float d[static 4]) {
++	const struct wlr_box *box = !wlr_box_empty(&draw->box) ? &draw->box : fallback;
++	float origin[2], x_axis[2], y_axis[2];
++	transform_point(draw->transform, box->width, box->height, 0, 0, origin);
++	transform_point(draw->transform, box->width, box->height, 1, 0, x_axis);
++	transform_point(draw->transform, box->width, box->height, 0, 1, y_axis);
++
++	a[0] = x_axis[0] - origin[0];
++	a[1] = x_axis[1] - origin[1];
++	a[2] = y_axis[0] - origin[0];
++	a[3] = y_axis[1] - origin[1];
++	d[0] = origin[0] - (a[0] * (float)box->x + a[2] * (float)box->y);
++	d[1] = origin[1] - (a[1] * (float)box->x + a[3] * (float)box->y);
++	if (draw->transform % 2 == 0) {
++		d[2] = (float)box->width;
++		d[3] = (float)box->height;
++	} else {
++		d[2] = (float)box->height;
++		d[3] = (float)box->width;
++	}
++}
++
++void render_shader_write_values(FILE *stream,
++		const struct wlr_render_shader_source *source) {
++	for (size_t i = 0; i < source->value_count; i++) {
++		fprintf(stream, "%s %s;\n", source->values[i].color ? "vec4" : "float",
++			source->values[i].name);
++	}
++}
++
++void render_shader_write_value_loads(FILE *stream,
++		const struct wlr_render_shader_source *source) {
++	for (size_t i = 0; i < source->value_count; i++) {
++		fprintf(stream, "\t%s = leme_values[%zu]%s;\n", source->values[i].name,
++			i, source->values[i].color ? "" : ".x");
++	}
++}
+diff --git a/render/vulkan/meson.build b/render/vulkan/meson.build
+index 36a822f9..ce497090 100644
+--- a/render/vulkan/meson.build
++++ b/render/vulkan/meson.build
+@@ -36,16 +36,28 @@ endif
+ glslang_version_info = run_command(glslang, '--version', check: true).stdout()
+ glslang_version = glslang_version_info.split('\n')[0].split(':')[-1]
+ 
++glslang_lib = cc.find_library('glslang', required: false)
++glslang_limits = cc.find_library('glslang-default-resource-limits', required: false)
++if not glslang_lib.found() or not glslang_limits.found() or not cc.has_header(
++		'glslang/Include/glslang_c_interface.h', dependencies: glslang_lib)
++	if 'vulkan' in renderers
++		error('\n'.join(msg).format('libglslang'))
++	else
++		subdir_done()
++	endif
++endif
++
+ wlr_files += files(
+ 	'pass.c',
+ 	'renderer.c',
++	'shader.c',
+ 	'texture.c',
+ 	'vulkan.c',
+ 	'util.c',
+ 	'pixel_format.c',
+ )
+ 
+-wlr_deps += dep_vulkan
++wlr_deps += [dep_vulkan, glslang_lib, glslang_limits]
+ features += { 'vulkan-renderer': true }
+ 
+ subdir('shaders')
 diff --git a/render/vulkan/pass.c b/render/vulkan/pass.c
-index 503e37c0..69e45e98 100644
+index 503e37c0..60c65f27 100644
 --- a/render/vulkan/pass.c
 +++ b/render/vulkan/pass.c
-@@ -721,7 +721,15 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -7,6 +7,7 @@
+ #include <wlr/render/drm_syncobj.h>
+ 
+ #include "render/color.h"
++#include "render/shader.h"
+ #include "render/vulkan.h"
+ #include "util/matrix.h"
+ 
+@@ -284,33 +285,34 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+ 		encode_color_matrix(matrix, frag_pcr_data.matrix);
+ 
+ 		VkPipeline pipeline = VK_NULL_HANDLE;
++		enum wlr_vk_output_transform output_transform =
++			WLR_VK_OUTPUT_TRANSFORM_LUT3D;
+ 		if (need_lut) {
+ 			pipeline = render_buffer->two_pass.render_setup->output_pipe_lut3d;
+ 		} else {
+ 			switch (tf) {
+ 			case WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR:
+ 				pipeline = render_buffer->two_pass.render_setup->output_pipe_identity;
++				output_transform = WLR_VK_OUTPUT_TRANSFORM_IDENTITY;
+ 				break;
+ 			case WLR_COLOR_TRANSFER_FUNCTION_SRGB:
+ 				pipeline = render_buffer->two_pass.render_setup->output_pipe_srgb;
++				output_transform = WLR_VK_OUTPUT_TRANSFORM_INVERSE_SRGB;
+ 				break;
+ 			case WLR_COLOR_TRANSFER_FUNCTION_ST2084_PQ:
+ 				pipeline = render_buffer->two_pass.render_setup->output_pipe_pq;
++				output_transform = WLR_VK_OUTPUT_TRANSFORM_INVERSE_ST2084_PQ;
+ 				break;
+ 			case WLR_COLOR_TRANSFER_FUNCTION_GAMMA22:
+ 				pipeline = render_buffer->two_pass.render_setup->output_pipe_gamma22;
++				output_transform = WLR_VK_OUTPUT_TRANSFORM_INVERSE_GAMMA22;
+ 				break;
+ 			case WLR_COLOR_TRANSFER_FUNCTION_BT1886:
+ 				pipeline = render_buffer->two_pass.render_setup->output_pipe_bt1886;
++				output_transform = WLR_VK_OUTPUT_TRANSFORM_INVERSE_BT1886;
+ 				break;
+ 			}
+ 		}
+-		bind_pipeline(pass, pipeline);
+-		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
+-			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+-		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
+-			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
+-			sizeof(frag_pcr_data), &frag_pcr_data);
+ 
+ 		VkDescriptorSet lut_ds;
+ 		if (need_lut) {
+@@ -318,6 +320,79 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+ 		} else {
+ 			lut_ds = renderer->output_ds_lut3d_dummy;
+ 		}
++
++		struct wlr_render_shader *user_shader = pass->output_shader.shader;
++		if (user_shader != NULL) {
++			struct wlr_vk_user_shader *user = vulkan_get_user_shader(user_shader);
++			struct wlr_vk_pipeline *pipe = setup_get_or_create_pipeline(
++				render_buffer->two_pass.render_setup,
++				&(struct wlr_vk_pipeline_key) {
++					.source = WLR_VK_SHADER_SOURCE_USER,
++					.layout = { .user = true },
++					.blend_mode = WLR_RENDER_BLEND_MODE_NONE,
++					.user = user,
++					.output_transform = output_transform,
++				});
++			if (pipe == NULL) {
++				goto error;
++			}
++
++			struct wlr_box box = { .width = width, .height = height };
++			float proj[9], box_matrix[9];
++			wlr_matrix_identity(proj);
++			wlr_matrix_project_box(box_matrix, &box, WL_OUTPUT_TRANSFORM_NORMAL, proj);
++			wlr_matrix_multiply(box_matrix, pass->projection, box_matrix);
++			struct wlr_vk_vert_pcr_data user_vert_pcr_data = {
++				.uv_off = { 0, 0 },
++				.uv_size = { 1, 1 },
++			};
++			encode_proj_matrix(box_matrix, user_vert_pcr_data.mat4);
++
++			struct wlr_vk_frag_user_pcr_data user_pcr_data = {
++				.alpha = 1.0f,
++				.luminance_multiplier = 1.0f,
++				.aux = {
++					1.0f / (float)width,
++					1.0f / (float)height,
++					frag_pcr_data.lut_3d_offset,
++					frag_pcr_data.lut_3d_scale,
++				},
++				.time = render_shader_time(user_shader, &pass->start),
++				.progress = pass->output_shader.progress,
++			};
++			memcpy(user_pcr_data.matrix, frag_pcr_data.matrix,
++				sizeof(user_pcr_data.matrix));
++			render_shader_mapping(&pass->output_shader, &box,
++				user_pcr_data.pos_a, user_pcr_data.pos_d);
++
++			bind_pipeline(pass, pipe->vk);
++			vkCmdPushConstants(render_cb->vk, pipe->layout->vk,
++				VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(user_vert_pcr_data),
++				&user_vert_pcr_data);
++			vkCmdPushConstants(render_cb->vk, pipe->layout->vk,
++				VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(user_vert_pcr_data),
++				sizeof(user_pcr_data), &user_pcr_data);
++			VkDescriptorSet sets[] = {
++				render_buffer->two_pass.blend_user_descriptor_set,
++				user->values_ds,
++				lut_ds,
++			};
++			vkCmdBindDescriptorSets(render_cb->vk,
++				VK_PIPELINE_BIND_POINT_GRAPHICS, pipe->layout->vk,
++				0, sizeof(sets) / sizeof(sets[0]), sets, 0, NULL);
++			VkRect2D rect = { .extent = { width, height } };
++			vkCmdSetScissor(render_cb->vk, 0, 1, &rect);
++			vkCmdDraw(render_cb->vk, 4, 1, 0, 0);
++			goto output_done;
++		}
++
++		bind_pipeline(pass, pipeline);
++		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
++			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
++		vkCmdPushConstants(render_cb->vk, renderer->output_pipe_layout,
++			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++			sizeof(frag_pcr_data), &frag_pcr_data);
++
+ 		VkDescriptorSet ds[] = {
+ 			render_buffer->two_pass.blend_descriptor_set, // set 0
+ 			lut_ds, // set 1
+@@ -339,6 +414,7 @@ static bool render_pass_submit(struct wlr_render_pass *wlr_pass) {
+ 		}
+ 	}
+ 
++output_done:
+ 	vkCmdEndRenderPass(render_cb->vk);
+ 
+ 	size_t pass_textures_len = pass->textures.size / sizeof(struct wlr_vk_render_pass_texture);
+@@ -721,7 +797,89 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  	struct wlr_box box;
  	wlr_render_rect_options_get_box(options, pass->render_buffer->wlr_buffer, &box);
  
@@ -1613,11 +2876,85 @@ index 503e37c0..69e45e98 100644
 +	enum wlr_render_blend_mode blend_mode = rounded ?
 +		WLR_RENDER_BLEND_MODE_PREMULTIPLIED : options->blend_mode;
 +
++	struct wlr_render_shader *user_shader = options->shader.shader;
++	if (user_shader != NULL) {
++		assert(user_shader->kind == WLR_RENDER_SHADER_BORDER);
++		struct wlr_vk_user_shader *user = vulkan_get_user_shader(user_shader);
++
++		struct wlr_vk_pipeline *pipe = setup_get_or_create_pipeline(
++			pass->render_setup,
++			&(struct wlr_vk_pipeline_key) {
++				.source = WLR_VK_SHADER_SOURCE_USER,
++				.layout = { .user = true },
++				.blend_mode = WLR_RENDER_BLEND_MODE_PREMULTIPLIED,
++				.rounded = rounded,
++				.user = user,
++			});
++		if (!pipe) {
++			pass->failed = true;
++			pixman_region32_fini(&clip);
++			return;
++		}
++
++		float proj[9], matrix[9];
++		wlr_matrix_identity(proj);
++		wlr_matrix_project_box(matrix, &box, WL_OUTPUT_TRANSFORM_NORMAL, proj);
++		wlr_matrix_multiply(matrix, pass->projection, matrix);
++		struct wlr_vk_vert_pcr_data vert_pcr_data = {
++			.uv_off = { 0, 0 },
++			.uv_size = { 1, 1 },
++		};
++		encode_proj_matrix(matrix, vert_pcr_data.mat4);
++
++		float alpha = options->color.a;
++		struct wlr_vk_frag_user_pcr_data user_pcr_data = {
++			.alpha = 1.0f,
++			.luminance_multiplier = 1.0f,
++			.corner_center = {
++				(float)box.x + (float)box.width / 2.0f,
++				(float)box.y + (float)box.height / 2.0f,
++			},
++			.corner_half_size = {
++				(float)box.width / 2.0f,
++				(float)box.height / 2.0f,
++			},
++			.corner_radius = corner_radius,
++			.border_thickness = border_thickness,
++			.aux = {
++				alpha > 0.0f ? options->color.r / alpha : 0.0f,
++				alpha > 0.0f ? options->color.g / alpha : 0.0f,
++				alpha > 0.0f ? options->color.b / alpha : 0.0f,
++				alpha,
++			},
++			.time = render_shader_time(user_shader, &pass->start),
++			.progress = options->shader.progress,
++		};
++		render_shader_mapping(&options->shader, &box,
++			user_pcr_data.pos_a, user_pcr_data.pos_d);
++
++		bind_pipeline(pass, pipe->vk);
++		vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
++			pipe->layout->vk, 1, 1, &user->values_ds, 0, NULL);
++		vkCmdPushConstants(cb, pipe->layout->vk,
++			VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
++		vkCmdPushConstants(cb, pipe->layout->vk,
++			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++			sizeof(user_pcr_data), &user_pcr_data);
++		for (int i = 0; i < clip_rects_len; i++) {
++			VkRect2D rect;
++			convert_pixman_box_to_vk_rect(&clip_rects[i], &rect);
++			vkCmdSetScissor(cb, 0, 1, &rect);
++			vkCmdDraw(cb, 4, 1, 0, 0);
++		}
++		pixman_region32_fini(&clip);
++		return;
++	}
++
 +	switch (blend_mode) {
  	case WLR_RENDER_BLEND_MODE_PREMULTIPLIED:;
  		float proj[9], matrix[9];
  		wlr_matrix_identity(proj);
-@@ -733,6 +741,7 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -733,6 +891,7 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  			&(struct wlr_vk_pipeline_key) {
  				.source = WLR_VK_SHADER_SOURCE_SINGLE_COLOR,
  				.layout = {0},
@@ -1625,7 +2962,7 @@ index 503e37c0..69e45e98 100644
  			});
  		if (!pipe) {
  			pass->failed = true;
-@@ -745,12 +754,31 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -745,12 +904,31 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  		};
  		encode_proj_matrix(matrix, vert_pcr_data.mat4);
  
@@ -1659,7 +2996,7 @@ index 503e37c0..69e45e98 100644
  
  		for (int i = 0; i < clip_rects_len; i++) {
  			VkRect2D rect;
-@@ -783,6 +811,340 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
+@@ -783,6 +961,340 @@ static void render_pass_add_rect(struct wlr_render_pass *wlr_pass,
  	pixman_region32_fini(&clip);
  }
  
@@ -2000,7 +3337,7 @@ index 503e37c0..69e45e98 100644
  static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  		const struct wlr_render_texture_options *options) {
  	struct wlr_vk_render_pass *pass = get_render_pass(wlr_pass);
-@@ -810,6 +1172,11 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -810,6 +1322,11 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  	struct wlr_box dst_box;
  	wlr_render_texture_options_get_dst_box(options, &dst_box);
  	float alpha = wlr_render_texture_options_get_alpha(options);
@@ -2012,18 +3349,51 @@ index 503e37c0..69e45e98 100644
  
  	float proj[9], matrix[9];
  	wlr_matrix_identity(proj);
-@@ -882,8 +1249,9 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -858,6 +1375,17 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 		break;
+ 	}
+ 
++	struct wlr_render_shader *user_shader = options->shader.shader;
++	struct wlr_vk_user_shader *user = NULL;
++	if (user_shader != NULL) {
++		assert(user_shader->kind == WLR_RENDER_SHADER_WINDOW);
++		user = vulkan_get_user_shader(user_shader);
++		if (srgb_image_view) {
++			srgb_image_view = false;
++			tex_transform = WLR_VK_TEXTURE_TRANSFORM_SRGB;
++		}
++	}
++
+ 	enum wlr_color_encoding color_encoding = options->color_encoding;
+ 	bool is_ycbcr = vulkan_format_is_ycbcr(texture->format);
+ 	if (is_ycbcr && color_encoding == WLR_COLOR_ENCODING_NONE) {
+@@ -872,7 +1400,8 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 	struct wlr_vk_pipeline *pipe = setup_get_or_create_pipeline(
+ 		pass->render_setup,
+ 		&(struct wlr_vk_pipeline_key) {
+-			.source = WLR_VK_SHADER_SOURCE_TEXTURE,
++			.source = user != NULL ?
++				WLR_VK_SHADER_SOURCE_USER : WLR_VK_SHADER_SOURCE_TEXTURE,
+ 			.layout = {
+ 				.ycbcr = {
+ 					.format = is_ycbcr ? texture->format : NULL,
+@@ -880,10 +1409,14 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+ 					.range = color_range,
+ 				},
  				.filter_mode = options->filter_mode,
++				.user = user != NULL,
  			},
  			.texture_transform = tex_transform,
 -			.blend_mode = !texture->has_alpha && alpha == 1.0 ?
-+			.blend_mode = !texture->has_alpha && alpha == 1.0 && !rounded ?
++			.blend_mode = user != NULL ? WLR_RENDER_BLEND_MODE_PREMULTIPLIED :
++				!texture->has_alpha && alpha == 1.0 && !rounded ?
  				WLR_RENDER_BLEND_MODE_NONE : options->blend_mode,
 +			.rounded = rounded,
++			.user = user,
  		});
  	if (!pipe) {
  		pass->failed = true;
-@@ -916,9 +1284,30 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
+@@ -916,19 +1449,72 @@ static void render_pass_add_texture(struct wlr_render_pass *wlr_pass,
  	struct wlr_vk_frag_texture_pcr_data frag_pcr_data = {
  		.alpha = alpha,
  		.luminance_multiplier = luminance_multiplier,
@@ -2039,6 +3409,7 @@ index 503e37c0..69e45e98 100644
  	};
  	encode_color_matrix(color_matrix, frag_pcr_data.matrix);
  
+-	bind_pipeline(pass, pipe->vk);
 +	float blur = options->backdrop_blur != NULL ?
 +		*options->backdrop_blur : 0.0f;
 +	if (blur > 0.0f) {
@@ -2050,12 +3421,94 @@ index 503e37c0..69e45e98 100644
 +				*options->backdrop_blur_alpha : 1.0f,
 +			corner_radius, corner_box);
 +	}
-+
- 	bind_pipeline(pass, pipe->vk);
  
- 	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-	vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
+-		pipe->layout->vk, 0, 1, &view->ds, 0, NULL);
++	bind_pipeline(pass, pipe->vk);
+ 
+ 	vkCmdPushConstants(cb, pipe->layout->vk,
+ 		VK_SHADER_STAGE_VERTEX_BIT, 0, sizeof(vert_pcr_data), &vert_pcr_data);
+-	vkCmdPushConstants(cb, pipe->layout->vk,
+-		VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
+-		sizeof(frag_pcr_data), &frag_pcr_data);
++	if (user != NULL) {
++		struct wlr_vk_frag_user_pcr_data user_pcr_data = {
++			.alpha = frag_pcr_data.alpha,
++			.luminance_multiplier = frag_pcr_data.luminance_multiplier,
++			.corner_center = {
++				frag_pcr_data.corner_center[0],
++				frag_pcr_data.corner_center[1],
++			},
++			.corner_half_size = {
++				frag_pcr_data.corner_half_size[0],
++				frag_pcr_data.corner_half_size[1],
++			},
++			.corner_radius = corner_radius,
++			.aux = {
++				1.0f / (float)options->texture->width,
++				1.0f / (float)options->texture->height,
++			},
++			.time = render_shader_time(user_shader, &pass->start),
++			.progress = options->shader.progress,
++		};
++		memcpy(user_pcr_data.matrix, frag_pcr_data.matrix,
++			sizeof(user_pcr_data.matrix));
++		render_shader_mapping(&options->shader, &dst_box,
++			user_pcr_data.pos_a, user_pcr_data.pos_d);
++
++		VkDescriptorSet sets[] = { view->ds, user->values_ds };
++		vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
++			pipe->layout->vk, 0, 2, sets, 0, NULL);
++		vkCmdPushConstants(cb, pipe->layout->vk,
++			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++			sizeof(user_pcr_data), &user_pcr_data);
++	} else {
++		vkCmdBindDescriptorSets(cb, VK_PIPELINE_BIND_POINT_GRAPHICS,
++			pipe->layout->vk, 0, 1, &view->ds, 0, NULL);
++		vkCmdPushConstants(cb, pipe->layout->vk,
++			VK_SHADER_STAGE_FRAGMENT_BIT, sizeof(vert_pcr_data),
++			sizeof(frag_pcr_data), &frag_pcr_data);
++	}
+ 
+ 	pixman_region32_t clip;
+ 	get_clip_region(pass, options->clip, &clip);
+@@ -1233,8 +1819,11 @@ struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *rend
+ 		inv_eotf = WLR_COLOR_TRANSFER_FUNCTION_GAMMA22;
+ 	}
+ 
+-	bool using_linear_pathway = inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
+-	bool using_srgb_pathway = inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_SRGB &&
++	bool shaded = options != NULL && options->shader.shader != NULL;
++	bool using_linear_pathway = !shaded &&
++		inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_EXT_LINEAR;
++	bool using_srgb_pathway = !shaded &&
++		inv_eotf == WLR_COLOR_TRANSFER_FUNCTION_SRGB &&
+ 		buffer->srgb.out.framebuffer != VK_NULL_HANDLE;
+ 	bool using_two_pass_pathway = !using_linear_pathway && !using_srgb_pathway;
+ 
+@@ -1290,6 +1879,10 @@ struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *rend
+ 	wlr_render_pass_init(&pass->base, &render_pass_impl);
+ 	pass->renderer = renderer;
+ 	pass->two_pass = using_two_pass_pathway;
++	if (shaded) {
++		assert(options->shader.shader->kind == WLR_RENDER_SHADER_OUTPUT);
++		pass->output_shader = options->shader;
++	}
+ 	if (options != NULL && options->color_transform != NULL) {
+ 		pass->color_transform = wlr_color_transform_ref(options->color_transform);
+ 	}
+@@ -1317,6 +1910,9 @@ struct wlr_vk_render_pass *vulkan_begin_render_pass(struct wlr_vk_renderer *rend
+ 		return NULL;
+ 	}
+ 
++	clock_gettime(CLOCK_MONOTONIC, &pass->start);
++	vulkan_upload_shader_values(renderer, cb->vk);
++
+ 	if (!renderer->dummy3d_image_transitioned) {
+ 		renderer->dummy3d_image_transitioned = true;
+ 		vulkan_change_layout(cb->vk, renderer->dummy3d_image,
 diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
-index da17a470..9c5c3864 100644
+index da17a470..1dc08d5b 100644
 --- a/render/vulkan/renderer.c
 +++ b/render/vulkan/renderer.c
 @@ -26,6 +26,9 @@
@@ -2068,7 +3521,21 @@ index da17a470..9c5c3864 100644
  #include "types/wlr_buffer.h"
  #include "util/time.h"
  
-@@ -220,7 +223,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+@@ -157,6 +160,13 @@ struct wlr_vk_descriptor_pool *vulkan_alloc_blend_ds(
+ 		&renderer->last_output_pool_size);
+ }
+ 
++struct wlr_vk_descriptor_pool *vulkan_alloc_user_ds(
++		struct wlr_vk_renderer *renderer, VkDescriptorSet *ds) {
++	return alloc_ds(renderer, ds, VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
++		&renderer->user_ds_layout, &renderer->user_descriptor_pools,
++		&renderer->last_user_pool_size);
++}
++
+ void vulkan_free_ds(struct wlr_vk_renderer *renderer,
+ 		struct wlr_vk_descriptor_pool *pool, VkDescriptorSet ds) {
+ 	vkFreeDescriptorSets(renderer->dev->dev, pool->pool, 1, &ds);
+@@ -220,7 +230,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
  	// simple greedy allocation algorithm - should be enough for this usecase
  	// since all allocations are freed together after the frame
  	struct wlr_vk_shared_buffer *buf;
@@ -2079,7 +3546,7 @@ index da17a470..9c5c3864 100644
  		VkDeviceSize start = 0u;
  		if (buf->allocs.size > 0) {
  			const struct wlr_vk_allocation *allocs = buf->allocs.data;
-@@ -234,22 +239,29 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+@@ -234,22 +246,29 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
  		// ensure the proposed start is a multiple of alignment
  		start += alignment - 1 - ((start + alignment - 1) % alignment);
  
@@ -2113,7 +3580,7 @@ index da17a470..9c5c3864 100644
  			.alloc = *a,
  		};
  	}
-@@ -262,16 +274,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
+@@ -262,16 +281,9 @@ struct wlr_vk_buffer_span vulkan_get_stage_span(struct wlr_vk_renderer *r,
  	}
  
  	// we didn't find a free buffer - create one
@@ -2131,7 +3598,7 @@ index da17a470..9c5c3864 100644
  
  	if (bsize > max_stage_size) {
  		wlr_log(WLR_INFO, "vulkan stage buffers have reached max size");
-@@ -612,6 +617,22 @@ static void finish_render_buffer_out(struct wlr_vk_render_buffer_out *out,
+@@ -612,6 +624,22 @@ static void finish_render_buffer_out(struct wlr_vk_render_buffer_out *out,
  	vkDestroyImageView(dev, out->image_view, NULL);
  }
  
@@ -2154,7 +3621,7 @@ index da17a470..9c5c3864 100644
  static void destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
  	wl_list_remove(&buffer->link);
  	wlr_addon_finish(&buffer->addon);
-@@ -636,6 +657,11 @@ static void destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
+@@ -636,6 +664,15 @@ static void destroy_render_buffer(struct wlr_vk_render_buffer *buffer) {
  		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_attachment_pool,
  			buffer->two_pass.blend_descriptor_set);
  	}
@@ -2162,19 +3629,23 @@ index da17a470..9c5c3864 100644
 +		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_sampled_pool,
 +			buffer->two_pass.blend_sampled_descriptor_set);
 +	}
++	if (buffer->two_pass.blend_user_pool) {
++		vulkan_free_ds(buffer->renderer, buffer->two_pass.blend_user_pool,
++			buffer->two_pass.blend_user_descriptor_set);
++	}
 +	finish_render_buffer_blur(buffer);
  
  	vkDestroyImage(dev, buffer->image, NULL);
  	for (size_t i = 0u; i < buffer->mem_count; ++i) {
-@@ -655,6 +681,36 @@ static struct wlr_addon_interface render_buffer_addon_impl = {
+@@ -655,6 +692,36 @@ static struct wlr_addon_interface render_buffer_addon_impl = {
  	.destroy = handle_render_buffer_destroy,
  };
  
 +static struct wlr_vk_descriptor_pool *alloc_sampled_ds(
 +		struct wlr_vk_renderer *renderer, VkImageView view,
-+		VkImageLayout layout, VkDescriptorSet *ds) {
++		VkImageLayout layout, bool user, VkDescriptorSet *ds) {
 +	struct wlr_vk_pipeline_layout *pipeline_layout = get_or_create_pipeline_layout(
-+		renderer, &(struct wlr_vk_pipeline_layout_key){0});
++		renderer, &(struct wlr_vk_pipeline_layout_key){ .user = user });
 +	if (pipeline_layout == NULL) {
 +		return NULL;
 +	}
@@ -2203,7 +3674,7 @@ index da17a470..9c5c3864 100644
  bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
  		const struct wlr_dmabuf_attributes *dmabuf) {
  	struct wlr_vk_renderer *renderer = buffer->renderer;
-@@ -708,7 +764,8 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+@@ -708,7 +775,8 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
  		.tiling = VK_IMAGE_TILING_OPTIMAL,
  		.initialLayout = VK_IMAGE_LAYOUT_UNDEFINED,
  		.extent = (VkExtent3D) { dmabuf->width, dmabuf->height, 1 },
@@ -2213,15 +3684,24 @@ index da17a470..9c5c3864 100644
  	};
  
  	res = vkCreateImage(dev, &img_info, NULL, &buffer->two_pass.blend_image);
-@@ -791,6 +848,15 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
+@@ -791,6 +859,24 @@ bool vulkan_setup_two_pass_framebuffer(struct wlr_vk_render_buffer *buffer,
  	};
  	vkUpdateDescriptorSets(dev, 1, &ds_write, 0, NULL);
  
 +	buffer->two_pass.blend_sampled_pool = alloc_sampled_ds(renderer,
 +		buffer->two_pass.blend_image_view,
-+		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL,
++		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, false,
 +		&buffer->two_pass.blend_sampled_descriptor_set);
 +	if (!buffer->two_pass.blend_sampled_pool) {
++		wlr_log(WLR_ERROR, "failed to allocate descriptor");
++		goto error;
++	}
++
++	buffer->two_pass.blend_user_pool = alloc_sampled_ds(renderer,
++		buffer->two_pass.blend_image_view,
++		VK_IMAGE_LAYOUT_SHADER_READ_ONLY_OPTIMAL, true,
++		&buffer->two_pass.blend_user_descriptor_set);
++	if (!buffer->two_pass.blend_user_pool) {
 +		wlr_log(WLR_ERROR, "failed to allocate descriptor");
 +		goto error;
 +	}
@@ -2229,7 +3709,7 @@ index da17a470..9c5c3864 100644
  	VkImageView attachments[] = {
  		buffer->two_pass.blend_image_view,
  		buffer->two_pass.out.image_view,
-@@ -898,6 +964,130 @@ error:
+@@ -898,6 +984,130 @@ error:
  	return false;
  }
  
@@ -2320,7 +3800,7 @@ index da17a470..9c5c3864 100644
 +	}
 +
 +	level->ds_pool = alloc_sampled_ds(renderer, level->image_view,
-+		VK_IMAGE_LAYOUT_GENERAL, &level->ds);
++		VK_IMAGE_LAYOUT_GENERAL, false, &level->ds);
 +	if (level->ds_pool == NULL) {
 +		wlr_log(WLR_ERROR, "failed to allocate descriptor");
 +		return false;
@@ -2360,7 +3840,25 @@ index da17a470..9c5c3864 100644
  static struct wlr_vk_render_buffer *create_render_buffer(
  		struct wlr_vk_renderer *renderer, struct wlr_buffer *wlr_buffer) {
  	struct wlr_vk_render_buffer *buffer = calloc(1, sizeof(*buffer));
-@@ -1181,6 +1371,9 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+@@ -1117,6 +1327,8 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+ 		return;
+ 	}
+ 
++	assert(wl_list_empty(&renderer->user_shaders));
++
+ 	VkResult res = vkDeviceWaitIdle(renderer->dev->dev);
+ 	if (res != VK_SUCCESS) {
+ 		wlr_vk_error("vkDeviceWaitIdle", res);
+@@ -1176,11 +1388,18 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+ 		vkDestroyDescriptorPool(dev->dev, pool->pool, NULL);
+ 		free(pool);
+ 	}
++	wl_list_for_each_safe(pool, tmp_pool, &renderer->user_descriptor_pools, link) {
++		vkDestroyDescriptorPool(dev->dev, pool->pool, NULL);
++		free(pool);
++	}
+ 
+ 	vkDestroyShaderModule(dev->dev, renderer->vert_module, NULL);
  	vkDestroyShaderModule(dev->dev, renderer->tex_frag_module, NULL);
  	vkDestroyShaderModule(dev->dev, renderer->quad_frag_module, NULL);
  	vkDestroyShaderModule(dev->dev, renderer->output_module, NULL);
@@ -2370,8 +3868,19 @@ index da17a470..9c5c3864 100644
  
  	struct wlr_vk_pipeline_layout *pipeline_layout, *pipeline_layout_tmp;
  	wl_list_for_each_safe(pipeline_layout, pipeline_layout_tmp,
-@@ -1494,6 +1687,13 @@ static const struct wlr_renderer_impl renderer_impl = {
+@@ -1200,6 +1419,7 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+ 	vkDestroyPipelineLayout(dev->dev, renderer->output_pipe_layout, NULL);
+ 	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_srgb_layout, NULL);
+ 	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_lut3d_layout, NULL);
++	vkDestroyDescriptorSetLayout(dev->dev, renderer->user_ds_layout, NULL);
+ 	vkDestroyCommandPool(dev->dev, renderer->command_pool, NULL);
+ 	vkDestroySampler(dev->dev, renderer->output_sampler_lut3d, NULL);
+ 
+@@ -1492,12 +1712,20 @@ static const struct wlr_renderer_impl renderer_impl = {
+ 	.get_drm_fd = vulkan_get_drm_fd,
+ 	.texture_from_buffer = vulkan_texture_from_buffer,
  	.begin_buffer_pass = vulkan_begin_buffer_pass,
++	.create_shader = vulkan_create_shader,
  };
  
 +static_assert(sizeof(struct wlr_vk_frag_quad_pcr_data) <=
@@ -2384,27 +3893,84 @@ index da17a470..9c5c3864 100644
  // Initializes the VkDescriptorSetLayout and VkPipelineLayout needed
  // for the texture rendering pipeline using the given VkSampler.
  static bool init_tex_layouts(struct wlr_vk_renderer *renderer,
-@@ -1684,6 +1884,14 @@ static bool pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
+-		VkSampler tex_sampler, VkDescriptorSetLayout *out_ds_layout,
++		VkSampler tex_sampler, bool user, VkDescriptorSetLayout *out_ds_layout,
+ 		VkPipelineLayout *out_pipe_layout) {
+ 	VkResult res;
+ 	VkDevice dev = renderer->dev->dev;
+@@ -1529,15 +1757,21 @@ static bool init_tex_layouts(struct wlr_vk_renderer *renderer,
+ 		},
+ 		{
+ 			.offset = pc_ranges[0].size,
+-			.size = sizeof(struct wlr_vk_frag_texture_pcr_data),
++			.size = user ? sizeof(struct wlr_vk_frag_user_pcr_data) :
++				sizeof(struct wlr_vk_frag_texture_pcr_data),
+ 			.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
+ 		},
+ 	};
+ 
++	VkDescriptorSetLayout set_layouts[] = {
++		*out_ds_layout,
++		renderer->user_ds_layout,
++		renderer->output_ds_lut3d_layout,
++	};
+ 	VkPipelineLayoutCreateInfo pl_info = {
+ 		.sType = VK_STRUCTURE_TYPE_PIPELINE_LAYOUT_CREATE_INFO,
+-		.setLayoutCount = 1,
+-		.pSetLayouts = out_ds_layout,
++		.setLayoutCount = user ? 3 : 1,
++		.pSetLayouts = set_layouts,
+ 		.pushConstantRangeCount = sizeof(pc_ranges) / sizeof(pc_ranges[0]),
+ 		.pPushConstantRanges = pc_ranges,
+ 	};
+@@ -1657,7 +1891,7 @@ static bool pipeline_layout_key_equals(
+ 	assert(!a->ycbcr.format || vulkan_format_is_ycbcr(a->ycbcr.format));
+ 	assert(!b->ycbcr.format || vulkan_format_is_ycbcr(b->ycbcr.format));
+ 
+-	if (a->filter_mode != b->filter_mode) {
++	if (a->filter_mode != b->filter_mode || a->user != b->user) {
  		return false;
  	}
  
+@@ -1684,11 +1918,25 @@ static bool pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
+ 		return false;
+ 	}
+ 
+-	if (a->source == WLR_VK_SHADER_SOURCE_TEXTURE &&
 +	if (a->rounded != b->rounded) {
 +		return false;
 +	}
 +
-+	if (a->blur_encode != b->blur_encode) {
++	if (a->blur_encode != b->blur_encode || a->user != b->user) {
 +		return false;
 +	}
 +
- 	if (a->source == WLR_VK_SHADER_SOURCE_TEXTURE &&
++	if ((a->source == WLR_VK_SHADER_SOURCE_TEXTURE ||
++			a->source == WLR_VK_SHADER_SOURCE_USER) &&
  			a->texture_transform != b->texture_transform) {
  		return false;
-@@ -1724,19 +1932,52 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+ 	}
+ 
++	if (a->source == WLR_VK_SHADER_SOURCE_USER &&
++			a->output_transform != b->output_transform) {
++		return false;
++	}
++
+ 	return true;
+ }
+ 
+@@ -1724,19 +1972,58 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  	VkResult res;
  	VkDevice dev = renderer->dev->dev;
  
 -	uint32_t color_transform_type = key->texture_transform;
-+	uint32_t spec_data[] = { key->texture_transform, key->rounded, key->blur_encode };
++	bool output = key->user != NULL &&
++		key->user->base.kind == WLR_RENDER_SHADER_OUTPUT;
++	uint32_t spec_data[] = {
++		output ? key->output_transform : key->texture_transform,
++		key->rounded,
++		key->blur_encode,
++	};
  
 -	VkSpecializationMapEntry spec_entry = {
 -		.constantID = 0,
@@ -2460,7 +4026,7 @@ index da17a470..9c5c3864 100644
  	};
  
  	VkPipelineShaderStageCreateInfo stages[2];
-@@ -1754,6 +1995,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1754,6 +2041,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
  			.module = renderer->quad_frag_module,
  			.pName = "main",
@@ -2468,7 +4034,7 @@ index da17a470..9c5c3864 100644
  		};
  		break;
  	case WLR_VK_SHADER_SOURCE_TEXTURE:
-@@ -1765,6 +2007,31 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1765,6 +2053,40 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  			.pSpecializationInfo = &specialization,
  		};
  		break;
@@ -2497,10 +4063,62 @@ index da17a470..9c5c3864 100644
 +			.pName = "main",
 +		};
 +		break;
++	case WLR_VK_SHADER_SOURCE_USER:
++		stages[1] = (VkPipelineShaderStageCreateInfo) {
++			.sType = VK_STRUCTURE_TYPE_PIPELINE_SHADER_STAGE_CREATE_INFO,
++			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
++			.module = key->user->module,
++			.pName = "main",
++			.pSpecializationInfo = &specialization,
++		};
++		break;
  	}
  
  	VkPipelineInputAssemblyStateCreateInfo assembly = {
-@@ -2244,6 +2511,28 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
+@@ -1831,7 +2153,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+ 		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
+ 		.layout = pipeline_layout->vk,
+ 		.renderPass = setup->render_pass,
+-		.subpass = 0,
++		.subpass = output ? 1 : 0,
+ 		.stageCount = sizeof(stages) / sizeof(stages[0]),
+ 		.pStages = stages,
+ 
+@@ -2074,7 +2396,8 @@ struct wlr_vk_pipeline_layout *get_or_create_pipeline_layout(
+ 		return NULL;
+ 	}
+ 
+-	if (!init_tex_layouts(renderer, pipeline_layout->sampler, &pipeline_layout->ds, &pipeline_layout->vk)) {
++	if (!init_tex_layouts(renderer, pipeline_layout->sampler, key->user,
++			&pipeline_layout->ds, &pipeline_layout->vk)) {
+ 		free(pipeline_layout);
+ 		return NULL;
+ 	}
+@@ -2194,6 +2517,23 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
+ 		return false;
+ 	}
+ 
++	VkDescriptorSetLayoutBinding user_binding = {
++		.binding = 0,
++		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
++		.descriptorCount = 1,
++		.stageFlags = VK_SHADER_STAGE_FRAGMENT_BIT,
++	};
++	VkDescriptorSetLayoutCreateInfo user_info = {
++		.sType = VK_STRUCTURE_TYPE_DESCRIPTOR_SET_LAYOUT_CREATE_INFO,
++		.bindingCount = 1,
++		.pBindings = &user_binding,
++	};
++	res = vkCreateDescriptorSetLayout(dev, &user_info, NULL, &renderer->user_ds_layout);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateDescriptorSetLayout", res);
++		return false;
++	}
++
+ 	if (!init_dummy_images(renderer)) {
+ 		return false;
+ 	}
+@@ -2244,6 +2584,28 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
  		return false;
  	}
  
@@ -2529,7 +4147,24 @@ index da17a470..9c5c3864 100644
  	return true;
  }
  
-@@ -2626,6 +2915,43 @@ error:
+@@ -2352,7 +2714,6 @@ static struct wlr_vk_render_format_setup *find_or_create_render_setup(
+ 				.dstSubpass = 1,
+ 				.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
+ 				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
+-				.dependencyFlags = VK_DEPENDENCY_BY_REGION_BIT,
+ 			},
+ 			{
+ 				.srcSubpass = 1,
+@@ -2540,6 +2901,8 @@ struct wlr_renderer *vulkan_renderer_create_for_device(struct wlr_vk_device *dev
+ 	wl_list_init(&renderer->render_buffers);
+ 	wl_list_init(&renderer->color_transforms);
+ 	wl_list_init(&renderer->pipeline_layouts);
++	wl_list_init(&renderer->user_descriptor_pools);
++	wl_list_init(&renderer->user_shaders);
+ 
+ 	renderer->wlr_renderer.color_encodings =
+ 		WLR_COLOR_ENCODING_BT601 |
+@@ -2626,6 +2989,43 @@ error:
  	return NULL;
  }
  
@@ -2573,6 +4208,493 @@ index da17a470..9c5c3864 100644
  VkInstance wlr_vk_renderer_get_instance(struct wlr_renderer *renderer) {
  	struct wlr_vk_renderer *vk_renderer = vulkan_get_renderer(renderer);
  	return vk_renderer->dev->instance->instance;
+diff --git a/render/vulkan/shader.c b/render/vulkan/shader.c
+new file mode 100644
+index 00000000..aaa27ac0
+--- /dev/null
++++ b/render/vulkan/shader.c
+@@ -0,0 +1,481 @@
++#include <assert.h>
++#include <glslang/Include/glslang_c_interface.h>
++#include <glslang/Public/resource_limits_c.h>
++#include <stdio.h>
++#include <stdlib.h>
++#include <string.h>
++#include <wlr/util/log.h>
++#include "render/shader.h"
++#include "render/vulkan.h"
++
++static const char wrapper_head[] =
++	"#version 450\n"
++	"layout(set = 1, binding = 0) uniform LemeValues {\n"
++	"\tvec4 leme_values[16];\n"
++	"};\n"
++	"layout(location = 0) in vec2 leme_uv;\n"
++	"layout(location = 0) out vec4 leme_out;\n"
++	"layout(push_constant, row_major) uniform LemePush {\n"
++	"\tlayout(offset = 80) mat4 matrix;\n"
++	"\tfloat alpha;\n"
++	"\tfloat luminance_multiplier;\n"
++	"\tvec2 corner_center;\n"
++	"\tvec2 corner_half_size;\n"
++	"\tfloat corner_radius;\n"
++	"\tfloat border_thickness;\n"
++	"\tvec4 pos_a;\n"
++	"\tvec4 pos_d;\n"
++	"\tvec4 aux;\n"
++	"\tfloat time;\n"
++	"\tfloat progress;\n"
++	"} leme_push;\n"
++	"layout(constant_id = 0) const int LEME_TEXTURE_TRANSFORM = 0;\n"
++	"layout(constant_id = 1) const bool LEME_ROUNDED = false;\n"
++	"vec2 leme_pos;\n"
++	"vec2 leme_size;\n"
++	"vec2 leme_texel;\n"
++	"vec4 leme_color;\n"
++	"float leme_time;\n"
++	"float leme_progress;\n";
++
++static const char window_head[] =
++	"layout(set = 0, binding = 0) uniform sampler2D leme_tex;\n"
++	"vec4 leme_texture(vec2 uv) {\n"
++	"\tvec4 c = textureLod(leme_tex, uv, 0.0);\n"
++	"\treturn c.a > 0.0 ? vec4(c.rgb / c.a, c.a) : vec4(0.0);\n"
++	"}\n";
++
++static const char output_head[] =
++	"layout(set = 0, binding = 0) uniform sampler2D leme_tex;\n"
++	"layout(set = 2, binding = 0) uniform sampler3D leme_lut;\n"
++	"float leme_srgb_encode(float x) {\n"
++	"\treturn max(min(x * 12.92, 0.04045), 1.055 * pow(x, 1.0 / 2.4) - 0.055);\n"
++	"}\n"
++	"vec3 leme_encode(vec3 rgb) {\n"
++	"\trgb = mat3(leme_push.matrix) * rgb;\n"
++	"\tif (LEME_TEXTURE_TRANSFORM == 0) {\n"
++	"\t\treturn rgb;\n"
++	"\t}\n"
++	"\trgb = max(rgb, vec3(0.0));\n"
++	"\tif (LEME_TEXTURE_TRANSFORM == 3) {\n"
++	"\t\treturn texture(leme_lut, leme_push.aux.z + rgb * leme_push.aux.w).rgb;\n"
++	"\t} else if (LEME_TEXTURE_TRANSFORM == 2) {\n"
++	"\t\tvec3 n = pow(clamp(rgb, vec3(0.0), vec3(1.0)), vec3(0.1593017578125));\n"
++	"\t\treturn pow((vec3(0.8359375) + 18.8515625 * n) /\n"
++	"\t\t\t(vec3(1.0) + 18.6875 * n), vec3(78.84375));\n"
++	"\t} else if (LEME_TEXTURE_TRANSFORM == 1) {\n"
++	"\t\treturn vec3(leme_srgb_encode(rgb.r), leme_srgb_encode(rgb.g),\n"
++	"\t\t\tleme_srgb_encode(rgb.b));\n"
++	"\t} else if (LEME_TEXTURE_TRANSFORM == 4) {\n"
++	"\t\treturn pow(rgb, vec3(1.0 / 2.2));\n"
++	"\t}\n"
++	"\tfloat lb = pow(0.01, 1.0 / 2.4);\n"
++	"\tfloat lw = pow(100.0, 1.0 / 2.4);\n"
++	"\tfloat a = pow(lw - lb, 2.4);\n"
++	"\tfloat b = lb / (lw - lb);\n"
++	"\tvec3 l = rgb * (100.0 - 0.01) + vec3(0.01);\n"
++	"\treturn pow(l / a, vec3(1.0 / 2.4)) - vec3(b);\n"
++	"}\n"
++	"vec4 leme_texture(vec2 uv) {\n"
++	"\tvec4 c = textureLod(leme_tex, uv, 0.0);\n"
++	"\tvec3 rgb = c.a > 0.0 ? c.rgb / c.a : vec3(0.0);\n"
++	"\treturn vec4(leme_encode(rgb), c.a);\n"
++	"}\n";
++
++static const char helpers[] =
++	"float leme_rounded_box(vec2 p, vec2 b, float r) {\n"
++	"\tvec2 q = abs(p) - b + r;\n"
++	"\treturn min(max(q.x, q.y), 0.0) + length(max(q, 0.0)) - r;\n"
++	"}\n"
++	"float leme_srgb_channel(float x) {\n"
++	"\treturn mix(x / 12.92, pow((x + 0.055) / 1.055, 2.4), x > 0.04045);\n"
++	"}\n"
++	"vec3 leme_pq(vec3 color) {\n"
++	"\tvec3 p = pow(color, vec3(1.0 / 78.84375));\n"
++	"\tvec3 num = max(p - 0.8359375, 0.0);\n"
++	"\tvec3 denom = 18.8515625 - 18.6875 * p;\n"
++	"\treturn pow(num / denom, vec3(1.0 / 0.1593017578125));\n"
++	"}\n"
++	"vec3 leme_bt1886(vec3 color) {\n"
++	"\tfloat lb = pow(0.01, 1.0 / 2.4);\n"
++	"\tfloat lw = pow(100.0, 1.0 / 2.4);\n"
++	"\tfloat a = pow(lw - lb, 2.4);\n"
++	"\tfloat b = lb / (lw - lb);\n"
++	"\tvec3 l = a * pow(color + vec3(b), vec3(2.4));\n"
++	"\treturn (l - 0.01) / (100.0 - 0.01);\n"
++	"}\n"
++	"vec3 leme_decode(vec3 rgb) {\n"
++	"\tif (LEME_TEXTURE_TRANSFORM == 0) {\n"
++	"\t\treturn rgb;\n"
++	"\t}\n"
++	"\trgb = max(rgb, vec3(0.0));\n"
++	"\tif (LEME_TEXTURE_TRANSFORM == 1) {\n"
++	"\t\treturn vec3(leme_srgb_channel(rgb.r), leme_srgb_channel(rgb.g),\n"
++	"\t\t\tleme_srgb_channel(rgb.b));\n"
++	"\t} else if (LEME_TEXTURE_TRANSFORM == 2) {\n"
++	"\t\treturn leme_pq(rgb);\n"
++	"\t} else if (LEME_TEXTURE_TRANSFORM == 3) {\n"
++	"\t\treturn pow(rgb, vec3(2.2));\n"
++	"\t}\n"
++	"\treturn leme_bt1886(rgb);\n"
++	"}\n"
++	"void main() {\n"
++	"\tleme_pos = mat2(leme_push.pos_a.xy, leme_push.pos_a.zw) *\n"
++	"\t\tgl_FragCoord.xy + leme_push.pos_d.xy;\n"
++	"\tleme_size = leme_push.pos_d.zw;\n"
++	"\tleme_time = leme_push.time;\n"
++	"\tleme_progress = leme_push.progress;\n";
++
++static const char window_main[] =
++	"\tleme_texel = leme_push.aux.xy;\n"
++	"\tleme_color = vec4(0.0);\n"
++	"\tvec4 leme_c = shade(leme_uv);\n"
++	"\tfloat leme_a = clamp(leme_c.a, 0.0, 1.0);\n"
++	"\tvec3 leme_rgb = mat3(leme_push.matrix) *\n"
++	"\t\t(leme_decode(leme_c.rgb) * leme_push.luminance_multiplier);\n"
++	"\tleme_out = vec4(leme_rgb * leme_a, leme_a) * leme_push.alpha;\n"
++	"\tif (LEME_ROUNDED) {\n"
++	"\t\tvec2 leme_p = gl_FragCoord.xy - leme_push.corner_center;\n"
++	"\t\tleme_out *= clamp(0.5 - leme_rounded_box(leme_p,\n"
++	"\t\t\tleme_push.corner_half_size, leme_push.corner_radius), 0.0, 1.0);\n"
++	"\t}\n"
++	"}\n";
++
++static const char border_main[] =
++	"\tleme_texel = vec2(0.0);\n"
++	"\tleme_color = leme_push.aux;\n"
++	"\tvec4 leme_c = shade(leme_uv);\n"
++	"\tfloat leme_a = clamp(leme_c.a, 0.0, 1.0);\n"
++	"\tvec3 leme_rgb = pow(max(leme_c.rgb, vec3(0.0)), vec3(2.2));\n"
++	"\tleme_out = vec4(leme_rgb * leme_a, leme_a);\n"
++	"\tif (LEME_ROUNDED) {\n"
++	"\t\tvec2 leme_p = gl_FragCoord.xy - leme_push.corner_center;\n"
++	"\t\tfloat leme_coverage = clamp(0.5 - leme_rounded_box(leme_p,\n"
++	"\t\t\tleme_push.corner_half_size, leme_push.corner_radius), 0.0, 1.0);\n"
++	"\t\tif (leme_push.border_thickness > 0.0) {\n"
++	"\t\t\tvec2 leme_inner = leme_push.corner_half_size -\n"
++	"\t\t\t\tvec2(leme_push.border_thickness);\n"
++	"\t\t\tfloat leme_inner_radius = max(leme_push.corner_radius -\n"
++	"\t\t\t\tleme_push.border_thickness, 0.0);\n"
++	"\t\t\tleme_coverage *= clamp(0.5 + leme_rounded_box(leme_p,\n"
++	"\t\t\t\tleme_inner, leme_inner_radius), 0.0, 1.0);\n"
++	"\t\t}\n"
++	"\t\tleme_out *= leme_coverage;\n"
++	"\t}\n"
++	"}\n";
++
++static const char output_main[] =
++	"\tleme_texel = leme_push.aux.xy;\n"
++	"\tleme_color = vec4(0.0);\n"
++	"\tvec4 leme_c = shade(leme_uv);\n"
++	"\tfloat leme_a = clamp(leme_c.a, 0.0, 1.0);\n"
++	"\tleme_out = vec4(leme_c.rgb * leme_a, leme_a);\n"
++	"}\n";
++
++static char *wrap_source(const struct wlr_render_shader_source *source) {
++	char *text = NULL;
++	size_t length = 0;
++	FILE *stream = open_memstream(&text, &length);
++	if (stream == NULL) {
++		return NULL;
++	}
++
++	fputs(wrapper_head, stream);
++	if (source->kind == WLR_RENDER_SHADER_WINDOW) {
++		fputs(window_head, stream);
++	} else if (source->kind == WLR_RENDER_SHADER_OUTPUT) {
++		fputs(output_head, stream);
++	}
++	render_shader_write_values(stream, source);
++	fprintf(stream, "#line 1\n%s\n", source->code);
++	fputs(helpers, stream);
++	render_shader_write_value_loads(stream, source);
++	switch (source->kind) {
++	case WLR_RENDER_SHADER_WINDOW:
++		fputs(window_main, stream);
++		break;
++	case WLR_RENDER_SHADER_BORDER:
++		fputs(border_main, stream);
++		break;
++	case WLR_RENDER_SHADER_OUTPUT:
++		fputs(output_main, stream);
++		break;
++	}
++
++	if (fclose(stream) != 0) {
++		free(text);
++		return NULL;
++	}
++	return text;
++}
++
++bool vulkan_shader_compile(const struct wlr_render_shader_source *source,
++		uint32_t **words, size_t *size, char **error) {
++	*words = NULL;
++	*size = 0;
++	*error = NULL;
++	char *text = wrap_source(source);
++	if (text == NULL) {
++		*error = strdup("out of memory");
++		return false;
++	}
++
++	glslang_initialize_process();
++	const glslang_input_t input = {
++		.language = GLSLANG_SOURCE_GLSL,
++		.stage = GLSLANG_STAGE_FRAGMENT,
++		.client = GLSLANG_CLIENT_VULKAN,
++		.client_version = GLSLANG_TARGET_VULKAN_1_1,
++		.target_language = GLSLANG_TARGET_SPV,
++		.target_language_version = GLSLANG_TARGET_SPV_1_3,
++		.code = text,
++		.default_version = 450,
++		.default_profile = GLSLANG_NO_PROFILE,
++		.messages = GLSLANG_MSG_DEFAULT_BIT | GLSLANG_MSG_SPV_RULES_BIT |
++			GLSLANG_MSG_VULKAN_RULES_BIT,
++		.resource = glslang_default_resource(),
++	};
++
++	bool ok = false;
++	glslang_program_t *program = NULL;
++	glslang_shader_t *shader = glslang_shader_create(&input);
++	if (shader == NULL) {
++		*error = strdup("glslang could not create a shader");
++		goto out;
++	}
++	if (!glslang_shader_preprocess(shader, &input) ||
++			!glslang_shader_parse(shader, &input)) {
++		*error = strdup(glslang_shader_get_info_log(shader));
++		goto out;
++	}
++
++	program = glslang_program_create();
++	if (program == NULL) {
++		*error = strdup("glslang could not create a program");
++		goto out;
++	}
++	glslang_program_add_shader(program, shader);
++	if (!glslang_program_link(program, GLSLANG_MSG_SPV_RULES_BIT |
++			GLSLANG_MSG_VULKAN_RULES_BIT)) {
++		*error = strdup(glslang_program_get_info_log(program));
++		goto out;
++	}
++
++	glslang_program_SPIRV_generate(program, GLSLANG_STAGE_FRAGMENT);
++	size_t count = glslang_program_SPIRV_get_size(program);
++	*words = calloc(count, sizeof(**words));
++	if (*words == NULL) {
++		*error = strdup("out of memory");
++		goto out;
++	}
++	glslang_program_SPIRV_get(program, *words);
++	*size = count * sizeof(**words);
++	ok = true;
++
++out:
++	if (program != NULL) {
++		glslang_program_delete(program);
++	}
++	if (shader != NULL) {
++		glslang_shader_delete(shader);
++	}
++	glslang_finalize_process();
++	free(text);
++	return ok;
++}
++
++static const struct wlr_render_shader_impl shader_impl;
++
++struct wlr_vk_user_shader *vulkan_get_user_shader(struct wlr_render_shader *base) {
++	assert(base->impl == &shader_impl);
++	struct wlr_vk_user_shader *shader = wl_container_of(base, shader, base);
++	return shader;
++}
++
++static void destroy_shader_objects(struct wlr_vk_user_shader *shader) {
++	struct wlr_vk_renderer *renderer = shader->renderer;
++	VkDevice dev = renderer->dev->dev;
++
++	if (shader->values_pool != NULL) {
++		vulkan_free_ds(renderer, shader->values_pool, shader->values_ds);
++	}
++	vkDestroyBuffer(dev, shader->values_buffer, NULL);
++	vkFreeMemory(dev, shader->values_memory, NULL);
++	vkDestroyShaderModule(dev, shader->module, NULL);
++	free(shader);
++}
++
++static void shader_destroy(struct wlr_render_shader *base) {
++	struct wlr_vk_user_shader *shader = vulkan_get_user_shader(base);
++	struct wlr_vk_renderer *renderer = shader->renderer;
++
++	vkQueueWaitIdle(renderer->dev->queue);
++
++	struct wlr_vk_render_format_setup *setup;
++	wl_list_for_each(setup, &renderer->render_format_setups, link) {
++		struct wlr_vk_pipeline *pipeline, *tmp;
++		wl_list_for_each_safe(pipeline, tmp, &setup->pipelines, link) {
++			if (pipeline->key.user == shader) {
++				vkDestroyPipeline(renderer->dev->dev, pipeline->vk, NULL);
++				wl_list_remove(&pipeline->link);
++				free(pipeline);
++			}
++		}
++	}
++
++	wl_list_remove(&shader->link);
++	destroy_shader_objects(shader);
++}
++
++static const struct wlr_render_shader_impl shader_impl = {
++	.destroy = shader_destroy,
++};
++
++static bool init_values(struct wlr_vk_user_shader *shader) {
++	struct wlr_vk_renderer *renderer = shader->renderer;
++	VkDevice dev = renderer->dev->dev;
++
++	VkBufferCreateInfo buffer_info = {
++		.sType = VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO,
++		.size = sizeof(shader->base.values),
++		.usage = VK_BUFFER_USAGE_UNIFORM_BUFFER_BIT |
++			VK_BUFFER_USAGE_TRANSFER_DST_BIT,
++		.sharingMode = VK_SHARING_MODE_EXCLUSIVE,
++	};
++	VkResult res = vkCreateBuffer(dev, &buffer_info, NULL, &shader->values_buffer);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateBuffer", res);
++		return false;
++	}
++
++	VkMemoryRequirements requirements;
++	vkGetBufferMemoryRequirements(dev, shader->values_buffer, &requirements);
++	int type = vulkan_find_mem_type(renderer->dev,
++		VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT, requirements.memoryTypeBits);
++	if (type < 0) {
++		wlr_log(WLR_ERROR, "No memory type for shader values");
++		return false;
++	}
++
++	VkMemoryAllocateInfo memory_info = {
++		.sType = VK_STRUCTURE_TYPE_MEMORY_ALLOCATE_INFO,
++		.allocationSize = requirements.size,
++		.memoryTypeIndex = (uint32_t)type,
++	};
++	res = vkAllocateMemory(dev, &memory_info, NULL, &shader->values_memory);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkAllocateMemory", res);
++		return false;
++	}
++	res = vkBindBufferMemory(dev, shader->values_buffer, shader->values_memory, 0);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkBindBufferMemory", res);
++		return false;
++	}
++
++	shader->values_pool = vulkan_alloc_user_ds(renderer, &shader->values_ds);
++	if (shader->values_pool == NULL) {
++		return false;
++	}
++
++	VkDescriptorBufferInfo descriptor_buffer = {
++		.buffer = shader->values_buffer,
++		.range = VK_WHOLE_SIZE,
++	};
++	VkWriteDescriptorSet write = {
++		.sType = VK_STRUCTURE_TYPE_WRITE_DESCRIPTOR_SET,
++		.dstSet = shader->values_ds,
++		.descriptorCount = 1,
++		.descriptorType = VK_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
++		.pBufferInfo = &descriptor_buffer,
++	};
++	vkUpdateDescriptorSets(dev, 1, &write, 0, NULL);
++	return true;
++}
++
++struct wlr_render_shader *vulkan_create_shader(struct wlr_renderer *wlr_renderer,
++		const struct wlr_render_shader_source *source, char **error) {
++	struct wlr_vk_renderer *renderer = vulkan_get_renderer(wlr_renderer);
++
++	VkPhysicalDeviceProperties properties;
++	vkGetPhysicalDeviceProperties(renderer->dev->phdev, &properties);
++	size_t needed = sizeof(struct wlr_vk_vert_pcr_data) +
++		sizeof(struct wlr_vk_frag_user_pcr_data);
++	if (properties.limits.maxPushConstantsSize < needed) {
++		char message[128];
++		snprintf(message, sizeof(message), "the GPU allows %u bytes of push "
++			"constants and shaders need %zu",
++			properties.limits.maxPushConstantsSize, needed);
++		*error = strdup(message);
++		return NULL;
++	}
++
++	uint32_t *words = NULL;
++	size_t size = 0;
++	if (!vulkan_shader_compile(source, &words, &size, error)) {
++		return NULL;
++	}
++
++	struct wlr_vk_user_shader *shader = calloc(1, sizeof(*shader));
++	if (shader == NULL) {
++		free(words);
++		*error = strdup("out of memory");
++		return NULL;
++	}
++	wlr_render_shader_init(&shader->base, &shader_impl, wlr_renderer, source);
++	shader->renderer = renderer;
++
++	VkShaderModuleCreateInfo module_info = {
++		.sType = VK_STRUCTURE_TYPE_SHADER_MODULE_CREATE_INFO,
++		.codeSize = size,
++		.pCode = words,
++	};
++	VkResult res = vkCreateShaderModule(renderer->dev->dev, &module_info,
++		NULL, &shader->module);
++	free(words);
++	if (res != VK_SUCCESS) {
++		wlr_vk_error("vkCreateShaderModule", res);
++		destroy_shader_objects(shader);
++		*error = strdup("Vulkan could not load the shader");
++		return NULL;
++	}
++	if (!init_values(shader)) {
++		destroy_shader_objects(shader);
++		*error = strdup("Vulkan could not allocate the shader values");
++		return NULL;
++	}
++
++	wl_list_insert(&renderer->user_shaders, &shader->link);
++	return &shader->base;
++}
++
++void vulkan_upload_shader_values(struct wlr_vk_renderer *renderer,
++		VkCommandBuffer cb) {
++	bool waited = false;
++	struct wlr_vk_user_shader *shader;
++	wl_list_for_each(shader, &renderer->user_shaders, link) {
++		if (shader->uploaded && shader->uploaded_serial == shader->base.values_serial) {
++			continue;
++		}
++		if (!waited) {
++			vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
++				VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 0, NULL, 0, NULL, 0, NULL);
++			waited = true;
++		}
++		vkCmdUpdateBuffer(cb, shader->values_buffer, 0,
++			sizeof(shader->base.values), shader->base.values);
++		shader->uploaded = true;
++		shader->uploaded_serial = shader->base.values_serial;
++	}
++	if (!waited) {
++		return;
++	}
++
++	VkMemoryBarrier barrier = {
++		.sType = VK_STRUCTURE_TYPE_MEMORY_BARRIER,
++		.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT,
++		.dstAccessMask = VK_ACCESS_UNIFORM_READ_BIT,
++	};
++	vkCmdPipelineBarrier(cb, VK_PIPELINE_STAGE_TRANSFER_BIT,
++		VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT, 0, 1, &barrier, 0, NULL, 0, NULL);
++}
 diff --git a/render/vulkan/shaders/blur_down.frag b/render/vulkan/shaders/blur_down.frag
 new file mode 100644
 index 00000000..ae85c059
@@ -2823,18 +4945,61 @@ index 5e93b0b2..3bc740c0 100644
  	for (int i = 0; i < 9; ++i) {
  		matrix[i] *= luminance_multiplier;
 diff --git a/types/scene/wlr_scene.c b/types/scene/wlr_scene.c
-index 7bc8b767..168692a1 100644
+index 7bc8b767..fcb0e915 100644
 --- a/types/scene/wlr_scene.c
 +++ b/types/scene/wlr_scene.c
-@@ -15,6 +15,7 @@
+@@ -4,6 +4,7 @@
+ #include <wlr/backend.h>
+ #include <wlr/render/swapchain.h>
+ #include <wlr/render/drm_syncobj.h>
++#include <wlr/render/shader.h>
+ #include <wlr/render/wlr_renderer.h>
+ #include <wlr/types/wlr_color_management_v1.h>
+ #include <wlr/types/wlr_compositor.h>
+@@ -15,7 +16,9 @@
  #include <wlr/util/log.h>
  #include <wlr/util/region.h>
  #include <wlr/util/transform.h>
 +#include "render/blur.h"
  #include "render/color.h"
++#include "render/shader.h"
  #include "types/wlr_output.h"
  #include "types/wlr_scene.h"
-@@ -256,8 +257,25 @@ static bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
+ #include "util/array.h"
+@@ -126,6 +129,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
+ 
+ 		scene_buffer_set_buffer(scene_buffer, NULL);
+ 		scene_buffer_set_texture(scene_buffer, NULL);
++		wlr_render_shader_unref(scene_buffer->shader);
+ 		pixman_region32_fini(&scene_buffer->opaque_region);
+ 		wlr_drm_syncobj_timeline_unref(scene_buffer->wait_timeline);
+ 
+@@ -134,6 +138,8 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
+ 		assert(wl_list_empty(&scene_buffer->events.outputs_update.listener_list));
+ 		assert(wl_list_empty(&scene_buffer->events.output_sample.listener_list));
+ 		assert(wl_list_empty(&scene_buffer->events.frame_done.listener_list));
++	} else if (node->type == WLR_SCENE_NODE_RECT) {
++		wlr_render_shader_unref(wlr_scene_rect_from_node(node)->shader);
+ 	} else if (node->type == WLR_SCENE_NODE_TREE) {
+ 		struct wlr_scene_tree *scene_tree = wlr_scene_tree_from_node(node);
+ 
+@@ -146,6 +152,7 @@ void wlr_scene_node_destroy(struct wlr_scene_node *node) {
+ 
+ 			wl_list_remove(&scene->linux_dmabuf_v1_destroy.link);
+ 			wl_list_remove(&scene->gamma_control_manager_v1_destroy.link);
++			wl_list_remove(&scene->color_manager_v1_destroy.link);
+ 			wl_list_remove(&scene->gamma_control_manager_v1_set_gamma.link);
+ 		} else {
+ 			assert(node->parent);
+@@ -184,6 +191,7 @@ struct wlr_scene *wlr_scene_create(void) {
+ 	wl_list_init(&scene->linux_dmabuf_v1_destroy.link);
+ 	wl_list_init(&scene->gamma_control_manager_v1_destroy.link);
+ 	wl_list_init(&scene->gamma_control_manager_v1_set_gamma.link);
++	wl_list_init(&scene->color_manager_v1_destroy.link);
+ 
+ 	scene->restack_xwayland_surfaces = true;
+ 
+@@ -256,8 +264,25 @@ static bool scene_nodes_in_box(struct wlr_scene_node *node, struct wlr_box *box,
  	return _scene_nodes_in_box(node, box, iterator, user_data, x, y);
  }
  
@@ -2862,12 +5027,12 @@ index 7bc8b767..168692a1 100644
  	int width, height;
  	scene_node_get_size(node, &width, &height);
  
-@@ -266,6 +284,18 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+@@ -266,6 +291,18 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
  		if (scene_rect->color[3] != 1) {
  			return;
  		}
 +
-+		if (scene_rect->border_thickness > 0) {
++		if (scene_rect->border_thickness > 0 || scene_rect->shader != NULL) {
 +			return;
 +		}
 +
@@ -2881,7 +5046,16 @@ index 7bc8b767..168692a1 100644
  	} else if (node->type == WLR_SCENE_NODE_BUFFER) {
  		struct wlr_scene_buffer *scene_buffer = wlr_scene_buffer_from_node(node);
  
-@@ -281,14 +311,37 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+@@ -273,7 +310,7 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
+ 			return;
+ 		}
+ 
+-		if (scene_buffer->opacity != 1) {
++		if (scene_buffer->opacity != 1 || scene_buffer->shader != NULL) {
+ 			return;
+ 		}
+ 
+@@ -281,14 +318,37 @@ static void scene_node_opaque_region(struct wlr_scene_node *node, int x, int y,
  			pixman_region32_copy(opaque, &scene_buffer->opaque_region);
  			pixman_region32_intersect_rect(opaque, opaque, 0, 0, width, height);
  			pixman_region32_translate(opaque, x, y);
@@ -2889,7 +5063,7 @@ index 7bc8b767..168692a1 100644
 +		} else {
 +			pixman_region32_fini(opaque);
 +			pixman_region32_init_rect(opaque, x, y, width, height);
-+		}
+ 		}
 +
 +		if (with_corners && scene_buffer->corner_radius > 0) {
 +			struct wlr_box corner_box = { x, y, width, height };
@@ -2899,7 +5073,7 @@ index 7bc8b767..168692a1 100644
 +				corner_box.y += y;
 +			}
 +			subtract_corners(opaque, &corner_box, scene_buffer->corner_radius);
- 		}
++		}
 +		return;
  	}
  
@@ -2920,7 +5094,7 @@ index 7bc8b767..168692a1 100644
  struct scene_update_data {
  	pixman_region32_t *visible;
  	const pixman_region32_t *update_region;
-@@ -302,6 +355,25 @@ struct scene_update_data {
+@@ -302,6 +362,25 @@ struct scene_update_data {
  #endif
  };
  
@@ -2946,7 +5120,7 @@ index 7bc8b767..168692a1 100644
  static uint32_t region_area(const pixman_region32_t *region) {
  	uint32_t area = 0;
  
-@@ -327,8 +399,10 @@ struct render_data {
+@@ -327,8 +406,10 @@ struct render_data {
  	float scale;
  	struct wlr_box logical;
  	int trans_width, trans_height;
@@ -2957,7 +5131,7 @@ index 7bc8b767..168692a1 100644
  
  	struct wlr_render_pass *render_pass;
  	pixman_region32_t damage;
-@@ -338,6 +412,7 @@ static void logical_to_buffer_coords(pixman_region32_t *region, const struct ren
+@@ -338,6 +419,7 @@ static void logical_to_buffer_coords(pixman_region32_t *region, const struct ren
  		bool round_up) {
  	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
  	scale_region(region, data->scale, round_up);
@@ -2965,7 +5139,7 @@ index 7bc8b767..168692a1 100644
  	wlr_region_transform(region, region, transform, data->trans_width, data->trans_height);
  }
  
-@@ -363,16 +438,87 @@ static void scale_box(struct wlr_box *box, float scale) {
+@@ -363,16 +445,87 @@ static void scale_box(struct wlr_box *box, float scale) {
  static void transform_output_box(struct wlr_box *box, const struct render_data *data) {
  	enum wl_output_transform transform = wlr_output_transform_invert(data->transform);
  	scale_box(box, data->scale);
@@ -3055,7 +5229,7 @@ index 7bc8b767..168692a1 100644
  
  	if (!pixman_region32_empty(&clipped)) {
  		wlr_output_schedule_frame(scene_output->output);
-@@ -385,15 +531,146 @@ static void scene_output_damage(struct wlr_scene_output *scene_output,
+@@ -385,15 +538,146 @@ static void scene_output_damage(struct wlr_scene_output *scene_output,
  	pixman_region32_fini(&clipped);
  }
  
@@ -3203,7 +5377,7 @@ index 7bc8b767..168692a1 100644
  static void scene_damage_outputs(struct wlr_scene *scene, const pixman_region32_t *damage) {
  	if (pixman_region32_empty(damage)) {
  		return;
-@@ -599,6 +876,20 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
+@@ -599,6 +883,20 @@ static bool scene_node_update_iterator(struct wlr_scene_node *node,
  		pixman_region32_fini(&opaque);
  	}
  
@@ -3224,7 +5398,7 @@ index 7bc8b767..168692a1 100644
  	update_node_update_outputs(node, data->outputs, NULL, NULL);
  #if WLR_HAS_XWAYLAND
  	if (data->restack_xwayland_surfaces) {
-@@ -648,7 +939,13 @@ static void scene_node_bounds(struct wlr_scene_node *node,
+@@ -648,7 +946,13 @@ static void scene_node_bounds(struct wlr_scene_node *node,
  }
  
  static void scene_update_region(struct wlr_scene *scene,
@@ -3239,7 +5413,7 @@ index 7bc8b767..168692a1 100644
  	pixman_region32_t visible;
  	pixman_region32_init(&visible);
  	pixman_region32_copy(&visible, update_region);
-@@ -672,6 +969,7 @@ static void scene_update_region(struct wlr_scene *scene,
+@@ -672,6 +976,7 @@ static void scene_update_region(struct wlr_scene *scene,
  	scene_nodes_in_box(&scene->tree.node, &data.update_box, scene_node_update_iterator, &data);
  
  	pixman_region32_fini(&visible);
@@ -3247,10 +5421,25 @@ index 7bc8b767..168692a1 100644
  }
  
  static void scene_node_cleanup_when_disabled(struct wlr_scene_node *node,
-@@ -799,6 +1097,18 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
+@@ -799,6 +1104,33 @@ void wlr_scene_rect_set_color(struct wlr_scene_rect *rect, const float color[sta
  	scene_node_update(&rect->node, NULL);
  }
  
++void wlr_scene_rect_set_shader(struct wlr_scene_rect *rect,
++		struct wlr_render_shader *shader) {
++	if (rect->shader == shader && (shader == NULL ||
++			rect->shader_serial == shader->values_serial)) {
++		return;
++	}
++
++	if (rect->shader != shader) {
++		wlr_render_shader_unref(rect->shader);
++		rect->shader = shader != NULL ? wlr_render_shader_ref(shader) : NULL;
++	}
++	rect->shader_serial = shader != NULL ? shader->values_serial : 0;
++	scene_node_update(&rect->node, NULL);
++}
++
 +void wlr_scene_rect_set_corner_radius(struct wlr_scene_rect *rect,
 +		float radius, float thickness) {
 +	if (rect->corner_radius == radius &&
@@ -3266,15 +5455,16 @@ index 7bc8b767..168692a1 100644
  static void scene_buffer_handle_buffer_release(struct wl_listener *listener,
  		void *data) {
  	struct wlr_scene_buffer *scene_buffer =
-@@ -886,6 +1196,7 @@ struct wlr_scene_buffer *wlr_scene_buffer_create(struct wlr_scene_tree *parent,
+@@ -886,6 +1218,8 @@ struct wlr_scene_buffer *wlr_scene_buffer_create(struct wlr_scene_tree *parent,
  	wl_list_init(&scene_buffer->buffer_release.link);
  	wl_list_init(&scene_buffer->renderer_destroy.link);
  	scene_buffer->opacity = 1;
 +	scene_buffer->backdrop_blur_alpha = 1;
++	scene_buffer->shader_progress = 1;
  
  	scene_buffer_set_buffer(scene_buffer, buffer);
  	scene_node_update(&scene_buffer->node, NULL);
-@@ -1135,6 +1446,59 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
+@@ -1135,6 +1469,86 @@ void wlr_scene_buffer_set_opacity(struct wlr_scene_buffer *scene_buffer,
  	scene_node_update(&scene_buffer->node, NULL);
  }
  
@@ -3331,10 +5521,56 @@ index 7bc8b767..168692a1 100644
 +	scene_node_update(&scene_buffer->node, NULL);
 +}
 +
++void wlr_scene_buffer_set_shader(struct wlr_scene_buffer *scene_buffer,
++		struct wlr_render_shader *shader) {
++	if (scene_buffer->shader == shader && (shader == NULL ||
++			scene_buffer->shader_serial == shader->values_serial)) {
++		return;
++	}
++
++	if (scene_buffer->shader != shader) {
++		wlr_render_shader_unref(scene_buffer->shader);
++		scene_buffer->shader = shader != NULL ? wlr_render_shader_ref(shader) : NULL;
++	}
++	scene_buffer->shader_serial = shader != NULL ? shader->values_serial : 0;
++	scene_node_update(&scene_buffer->node, NULL);
++}
++
++void wlr_scene_buffer_set_shader_progress(struct wlr_scene_buffer *scene_buffer,
++		float progress) {
++	if (scene_buffer->shader_progress == progress) {
++		return;
++	}
++
++	scene_buffer->shader_progress = progress;
++	if (scene_buffer->shader != NULL) {
++		scene_node_update(&scene_buffer->node, NULL);
++	}
++}
++
  void wlr_scene_buffer_set_filter_mode(struct wlr_scene_buffer *scene_buffer,
  		enum wlr_scale_filter_mode filter_mode) {
  	if (scene_buffer->filter_mode == filter_mode) {
-@@ -1478,15 +1842,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1443,6 +1857,18 @@ struct render_list_entry {
+ 	int x, y;
+ };
+ 
++static struct wlr_render_shader *scene_node_shader(struct wlr_scene_node *node) {
++	switch (node->type) {
++	case WLR_SCENE_NODE_BUFFER:
++		return wlr_scene_buffer_from_node(node)->shader;
++	case WLR_SCENE_NODE_RECT:
++		return wlr_scene_rect_from_node(node)->shader;
++	case WLR_SCENE_NODE_TREE:
++		return NULL;
++	}
++	abort();
++}
++
+ static float get_luminance_multiplier(const struct wlr_color_luminances *src_lum,
+ 		const struct wlr_color_luminances *dst_lum) {
+ 	return (dst_lum->reference / src_lum->reference) * (src_lum->max / dst_lum->max);
+@@ -1478,15 +1904,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  	logical_to_buffer_coords(&opaque, data, false);
  	pixman_region32_subtract(&opaque, &render_region, &opaque);
  
@@ -3360,7 +5596,20 @@ index 7bc8b767..168692a1 100644
  			.color = {
  				.r = scene_rect->color[0],
  				.g = scene_rect->color[1],
-@@ -1518,7 +1892,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1494,6 +1930,12 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 				.a = scene_rect->color[3],
+ 			},
+ 			.clip = &render_region,
++			.shader = {
++				.shader = scene_rect->shader,
++				.box = dst_box,
++				.transform = data->transform,
++				.progress = 1.0f,
++			},
+ 		});
+ 		break;
+ 	case WLR_SCENE_NODE_BUFFER:;
+@@ -1518,7 +1960,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  		struct wlr_texture *texture = scene_buffer_get_texture(scene_buffer,
  			data->output->output->renderer);
  		if (texture == NULL) {
@@ -3369,7 +5618,7 @@ index 7bc8b767..168692a1 100644
  			break;
  		}
  
-@@ -1534,9 +1908,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1534,9 +1976,25 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  		struct wlr_color_luminances src_lum, srgb_lum;
  		wlr_color_transfer_function_get_default_luminance(
  			scene_buffer->transfer_function, &src_lum);
@@ -3395,7 +5644,7 @@ index 7bc8b767..168692a1 100644
  
  		wlr_render_pass_add_texture(data->render_pass, &(struct wlr_render_texture_options) {
  			.texture = texture,
-@@ -1545,6 +1935,14 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1545,6 +2003,14 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  			.transform = transform,
  			.clip = &render_region,
  			.alpha = &scene_buffer->opacity,
@@ -3410,7 +5659,20 @@ index 7bc8b767..168692a1 100644
  			.filter_mode = scene_buffer->filter_mode,
  			.blend_mode = !data->output->scene->calculate_visibility ||
  					!pixman_region32_empty(&opaque) ?
-@@ -1577,6 +1975,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+@@ -1556,6 +2022,12 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
+ 			.luminance_multiplier = &luminance_multiplier,
+ 			.wait_timeline = scene_buffer->wait_timeline,
+ 			.wait_point = scene_buffer->wait_point,
++			.shader = {
++				.shader = scene_buffer->shader,
++				.box = corner_box,
++				.transform = data->transform,
++				.progress = scene_buffer->shader_progress,
++			},
+ 		});
+ 
+ 		struct wlr_scene_output_sample_event sample_event = {
+@@ -1577,6 +2049,7 @@ static void scene_entry_render(struct render_list_entry *entry, const struct ren
  		break;
  	}
  
@@ -3418,7 +5680,7 @@ index 7bc8b767..168692a1 100644
  	pixman_region32_fini(&opaque);
  	pixman_region32_fini(&render_region);
  }
-@@ -1719,7 +2118,8 @@ static void scene_output_handle_commit(struct wl_listener *listener, void *data)
+@@ -1719,7 +2192,8 @@ static void scene_output_handle_commit(struct wl_listener *listener, void *data)
  	bool force_update = state->committed & (
  		WLR_OUTPUT_STATE_TRANSFORM |
  		WLR_OUTPUT_STATE_SCALE |
@@ -3428,7 +5690,7 @@ index 7bc8b767..168692a1 100644
  
  	if (force_update || state->committed & (WLR_OUTPUT_STATE_MODE |
  			WLR_OUTPUT_STATE_ENABLED)) {
-@@ -1745,6 +2145,11 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
+@@ -1745,6 +2219,11 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
  	struct wlr_output *output = scene_output->output;
  	struct wlr_output_event_damage *event = data;
  
@@ -3440,7 +5702,7 @@ index 7bc8b767..168692a1 100644
  	int width, height;
  	wlr_output_transformed_resolution(output, &width, &height);
  
-@@ -1753,7 +2158,7 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
+@@ -1753,7 +2232,7 @@ static void scene_output_handle_damage(struct wl_listener *listener, void *data)
  	pixman_region32_copy(&damage, event->damage);
  	wlr_region_transform(&damage, &damage,
  		wlr_output_transform_invert(output->transform), width, height);
@@ -3449,15 +5711,37 @@ index 7bc8b767..168692a1 100644
  	pixman_region32_fini(&damage);
  }
  
-@@ -1772,6 +2177,7 @@ struct wlr_scene_output *wlr_scene_output_create(struct wlr_scene *scene,
+@@ -1763,6 +2242,12 @@ static void scene_output_handle_needs_frame(struct wl_listener *listener, void *
+ 	wlr_output_schedule_frame(scene_output->output);
+ }
  
++static int scene_output_handle_shader_timer(void *data) {
++	struct wlr_scene_output *scene_output = data;
++	wlr_output_schedule_frame(scene_output->output);
++	return 0;
++}
++
+ struct wlr_scene_output *wlr_scene_output_create(struct wlr_scene *scene,
+ 		struct wlr_output *output) {
+ 	struct wlr_scene_output *scene_output = calloc(1, sizeof(*scene_output));
+@@ -1770,8 +2255,16 @@ struct wlr_scene_output *wlr_scene_output_create(struct wlr_scene *scene,
+ 		return NULL;
+ 	}
+ 
++	scene_output->shader_timer = wl_event_loop_add_timer(output->event_loop,
++		scene_output_handle_shader_timer, scene_output);
++	if (scene_output->shader_timer == NULL) {
++		free(scene_output);
++		return NULL;
++	}
++
  	scene_output->output = output;
  	scene_output->scene = scene;
 +	scene_output->zoom = 1;
  	wlr_addon_init(&scene_output->addon, &output->addons, scene, &output_addon_impl);
  
  	wlr_damage_ring_init(&scene_output->damage_ring);
-@@ -1846,6 +2252,10 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
+@@ -1846,6 +2339,10 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
  		highlight_region_destroy(damage);
  	}
  
@@ -3468,10 +5752,41 @@ index 7bc8b767..168692a1 100644
  	wlr_addon_finish(&scene_output->addon);
  	wlr_damage_ring_finish(&scene_output->damage_ring);
  	pixman_region32_fini(&scene_output->pending_commit_damage);
-@@ -1893,6 +2303,82 @@ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
+@@ -1853,6 +2350,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
+ 	wl_list_remove(&scene_output->output_commit.link);
+ 	wl_list_remove(&scene_output->output_damage.link);
+ 	wl_list_remove(&scene_output->output_needs_frame.link);
++	wl_event_source_remove(scene_output->shader_timer);
+ 	if (scene_output->in_timeline != NULL) {
+ 		wlr_drm_syncobj_timeline_signal(scene_output->in_timeline, UINT64_MAX);
+ 		wlr_drm_syncobj_timeline_unref(scene_output->in_timeline);
+@@ -1861,6 +2359,7 @@ void wlr_scene_output_destroy(struct wlr_scene_output *scene_output) {
+ 		wlr_drm_syncobj_timeline_signal(scene_output->out_timeline, UINT64_MAX);
+ 		wlr_drm_syncobj_timeline_unref(scene_output->out_timeline);
+ 	}
++	wlr_render_shader_unref(scene_output->shader);
+ 	wlr_color_transform_unref(scene_output->gamma_lut_color_transform);
+ 	wlr_color_transform_unref(scene_output->prev_gamma_lut_color_transform);
+ 	wlr_color_transform_unref(scene_output->prev_supplied_color_transform);
+@@ -1893,6 +2392,97 @@ void wlr_scene_output_set_position(struct wlr_scene_output *scene_output,
  	scene_output_update_geometry(scene_output, false);
  }
  
++void wlr_scene_output_set_shader(struct wlr_scene_output *scene_output,
++		struct wlr_render_shader *shader) {
++	if (scene_output->shader == shader && (shader == NULL ||
++			scene_output->shader_serial == shader->values_serial)) {
++		return;
++	}
++
++	if (scene_output->shader != shader) {
++		wlr_render_shader_unref(scene_output->shader);
++		scene_output->shader = shader != NULL ? wlr_render_shader_ref(shader) : NULL;
++	}
++	scene_output->shader_serial = shader != NULL ? shader->values_serial : 0;
++	scene_output_damage_whole(scene_output);
++}
++
 +void wlr_scene_output_set_zoom(struct wlr_scene_output *scene_output,
 +		float factor, double focus_lx, double focus_ly, const struct wlr_box *zone) {
 +	if (!(factor > 1)) {
@@ -3551,7 +5866,40 @@ index 7bc8b767..168692a1 100644
  static bool scene_node_invisible(struct wlr_scene_node *node) {
  	if (node->type == WLR_SCENE_NODE_TREE) {
  		return true;
-@@ -2258,6 +2744,9 @@ static bool scene_output_combine_color_transforms(
+@@ -2084,7 +2674,7 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+ 	}
+ 
+ 	struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
+-	if (buffer->buffer == NULL) {
++	if (buffer->buffer == NULL || buffer->shader != NULL) {
+ 		return SCANOUT_INELIGIBLE;
+ 	}
+ 
+@@ -2183,7 +2773,22 @@ static enum scene_direct_scanout_result scene_entry_try_direct_scanout(
+ bool wlr_scene_output_needs_frame(struct wlr_scene_output *scene_output) {
+ 	return scene_output->output->needs_frame ||
+ 		!pixman_region32_empty(&scene_output->pending_commit_damage) ||
+-		scene_output->gamma_lut_changed;
++		scene_output->gamma_lut_changed || scene_output->shader_animating;
++}
++
++static bool scene_output_shader_due(struct wlr_scene_output *scene_output,
++		const struct wlr_render_shader *shader, const struct timespec *now,
++		int64_t *wait) {
++	if (shader->fps == 0) {
++		scene_output->shader_animating = true;
++		return true;
++	}
++	int64_t until = render_shader_until_tick(shader, now);
++	if (*wait < 0 || until < *wait) {
++		*wait = until;
++	}
++	return render_shader_tick(shader, now) !=
++		render_shader_tick(shader, &scene_output->shader_time);
+ }
+ 
+ bool wlr_scene_output_commit(struct wlr_scene_output *scene_output,
+@@ -2258,6 +2863,9 @@ static bool scene_output_combine_color_transforms(
  		wlr_color_transfer_function_get_default_luminance(
  			WLR_COLOR_TRANSFER_FUNCTION_SRGB, &srgb_lum);
  		wlr_color_transfer_function_get_default_luminance(img_desc->transfer_function, &dst_lum);
@@ -3561,7 +5909,7 @@ index 7bc8b767..168692a1 100644
  		float luminance_multiplier = get_luminance_multiplier(&srgb_lum, &dst_lum);
  		for (int i = 0; i < 9; ++i) {
  			matrix[i] *= luminance_multiplier;
-@@ -2310,6 +2799,63 @@ cleanup_transforms:
+@@ -2310,6 +2918,63 @@ cleanup_transforms:
  	return result;
  }
  
@@ -3625,7 +5973,18 @@ index 7bc8b767..168692a1 100644
  bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  		struct wlr_output_state *state, const struct wlr_scene_output_state_options *options) {
  	struct wlr_scene_output_state_options default_options = {0};
-@@ -2350,6 +2896,15 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2334,7 +2999,9 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 		scene_output->scene->debug_damage_option;
+ 
+ 	bool render_gamma_lut = false;
+-	if (wlr_output_get_gamma_size(output) == 0 && output->renderer->features.output_color_transform) {
++	if ((scene_output->gamma_lut_color_transform != NULL ||
++			scene_output->gamma_lut_color_transform != scene_output->prev_gamma_lut_color_transform) &&
++			wlr_output_get_gamma_size(output) == 0 && output->renderer->features.output_color_transform) {
+ 		if (scene_output->gamma_lut_color_transform != scene_output->prev_gamma_lut_color_transform) {
+ 			scene_output_damage_whole(scene_output);
+ 		}
+@@ -2350,6 +3017,15 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  		.output = scene_output,
  	};
  
@@ -3641,7 +6000,7 @@ index 7bc8b767..168692a1 100644
  	int resolution_width, resolution_height;
  	output_pending_resolution(output, state,
  		&resolution_width, &resolution_height);
-@@ -2378,12 +2933,18 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2378,12 +3054,18 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	render_data.logical.width = render_data.trans_width / render_data.scale;
  	render_data.logical.height = render_data.trans_height / render_data.scale;
  
@@ -3661,7 +6020,7 @@ index 7bc8b767..168692a1 100644
  	};
  
  	list_con.render_list->size = 0;
-@@ -2432,7 +2993,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2432,10 +3114,48 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  			}
  		}
  
@@ -3670,16 +6029,58 @@ index 7bc8b767..168692a1 100644
  		pixman_region32_fini(&acc_damage);
  	}
  
-@@ -2444,7 +3005,7 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
++	clock_gettime(CLOCK_MONOTONIC, &now);
++	int64_t shader_wait = -1;
++	scene_output->shader_animating = false;
++	for (int i = 0; i < list_len; i++) {
++		struct wlr_render_shader *shader = scene_node_shader(list_data[i].node);
++		if (shader == NULL || !shader->animate ||
++				!scene_output_shader_due(scene_output, shader, &now, &shader_wait)) {
++			continue;
++		}
++
++		pixman_region32_t animated;
++		pixman_region32_init(&animated);
++		pixman_region32_copy(&animated, &list_data[i].node->visible);
++		pixman_region32_translate(&animated, -scene_output->x, -scene_output->y);
++		scale_region(&animated, scene_output->output->scale, true);
++		output_to_buffer_coords(&animated, scene_output->output);
++		scene_output_damage(scene_output, &animated);
++		pixman_region32_fini(&animated);
++	}
++
++	if (scene_output->shader != NULL) {
++		struct wlr_render_shader *shader = scene_output->shader;
++		if (shader->animate &&
++				scene_output_shader_due(scene_output, shader, &now, &shader_wait) &&
++				shader->fps == 0) {
++			wlr_output_schedule_frame(scene_output->output);
++		}
++		pixman_region32_union_rect(&scene_output->pending_commit_damage,
++			&scene_output->pending_commit_damage, 0, 0,
++			resolution_width, resolution_height);
++	}
++
++	scene_output->shader_time = now;
++	if (shader_wait >= 0) {
++		wl_event_source_timer_update(scene_output->shader_timer,
++			(int)(shader_wait / 1000000 + 1));
++	}
++
+ 	wlr_output_state_set_damage(state, &scene_output->pending_commit_damage);
+ 
+ 	// We only want to try direct scanout if:
+@@ -2444,7 +3164,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	// - Damage highlight debugging is not enabled
  	enum scene_direct_scanout_result scanout_result = SCANOUT_INELIGIBLE;
  	if (options->color_transform == NULL && !render_gamma_lut && list_len == 1
 -			&& debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT) {
-+			&& debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT && !zoomed) {
++			&& debug_damage != WLR_SCENE_DEBUG_DAMAGE_HIGHLIGHT && !zoomed
++			&& scene_output->shader == NULL) {
  		scanout_result = scene_entry_try_direct_scanout(&list_data[0], state, &render_data);
  	}
  
-@@ -2506,7 +3067,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2506,7 +3227,8 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	if ((render_gamma_lut
  			&& scene_output->gamma_lut_color_transform != scene_output->prev_gamma_lut_color_transform)
  			|| scene_output->prev_supplied_color_transform != options->color_transform
@@ -3689,7 +6090,19 @@ index 7bc8b767..168692a1 100644
  		const struct wlr_output_image_description *output_description =
  			output_pending_image_description(output, state);
  		if (!scene_output_combine_color_transforms(scene_output, options->color_transform,
-@@ -2530,53 +3092,26 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2523,6 +3245,11 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+ 		.color_transform = scene_output->combined_color_transform,
+ 		.signal_timeline = scene_output->in_timeline,
+ 		.signal_point = scene_output->in_point,
++		.shader = {
++			.shader = scene_output->shader,
++			.box = { .width = resolution_width, .height = resolution_height },
++			.transform = render_data.transform,
++		},
+ 	});
+ 	if (render_pass == NULL) {
+ 		wlr_buffer_unlock(buffer);
+@@ -2530,53 +3257,26 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  	}
  
  	render_data.render_pass = render_pass;
@@ -3753,7 +6166,7 @@ index 7bc8b767..168692a1 100644
  
  	for (int i = list_len - 1; i >= 0; i--) {
  		struct render_list_entry *entry = &list_data[i];
-@@ -2616,7 +3151,14 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
+@@ -2616,7 +3316,14 @@ bool wlr_scene_output_build_state(struct wlr_scene_output *scene_output,
  		}
  	}
  

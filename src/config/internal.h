@@ -66,6 +66,8 @@ bool leme_config_parse_color(const char *text, float value[4]);
 bool leme_config_parse_nonnegative(const char *text, int *value);
 bool leme_config_parse_decimal(const char *text, double *value);
 bool leme_config_parse_boolean(const char *text, bool *value);
+char *leme_config_resolve_path(const struct leme_config *config,
+                               const char *written);
 bool leme_config_parse_style_rule(struct leme_config *config,
                                   const struct leme_scfg_directive *directive,
                                   const char *path, char **error);

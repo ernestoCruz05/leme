@@ -13,6 +13,9 @@
 #include "public/value-internal.h"
 #include "render/graphics.h"
 #include "render/render.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 #include "shell/view.h"
 
 #include <ctype.h>
@@ -1016,11 +1019,75 @@ static enum leme_control_code apply(struct leme_server *server,
   return LEME_CONTROL_OK;
 }
 
+#ifdef LEME_HAVE_EFFECTS
+static enum leme_control_code
+leme_config_live_set_shader(struct leme_server *server, const char *const *path,
+                            size_t path_count,
+                            const struct leme_public_value *value,
+                            bool *applied, struct leme_control_error *error) {
+  if (path_count != 3) {
+    return set_err(error, LEME_CONTROL_NOT_FOUND,
+                   "shader values are set with (list \"shader\" NAME VALUE)");
+  }
+  const struct leme_shader_config *shader =
+      leme_config_find_shader(server->config, path[1]);
+  if (shader == NULL) {
+    return set_err(error, LEME_CONTROL_NOT_FOUND, "no shader has that name");
+  }
+  size_t index = 0;
+  while (index < shader->value_count &&
+         strcmp(shader->values[index].name, path[2]) != 0) {
+    index++;
+  }
+  if (index == shader->value_count) {
+    return set_err(error, LEME_CONTROL_NOT_FOUND,
+                   "the shader has no value with that name");
+  }
+  float setting[4] = {0};
+  if (shader->values[index].color) {
+    struct leme_public_text text = {0};
+    char color[16] = {0};
+    if (leme_public_as_text(value, &text) != LEME_PUBLIC_OK) {
+      return set_err(error, LEME_CONTROL_TYPE_ERROR,
+                     "this value is a colour: give \"#rrggbb\" or "
+                     "\"#rrggbbaa\"");
+    }
+    if (text.length < sizeof(color)) {
+      memcpy(color, text.data, text.length);
+    }
+    if (!leme_config_parse_color(color, setting)) {
+      return set_err(error, LEME_CONTROL_INVALID_ARGUMENT,
+                     "expected \"#rrggbb\" or \"#rrggbbaa\"");
+    }
+  } else {
+    double number = 0.0;
+    if (leme_public_as_number(value, &number) != LEME_PUBLIC_OK ||
+        !isfinite(number)) {
+      return set_err(error, LEME_CONTROL_TYPE_ERROR, "this value is a number");
+    }
+    setting[0] = (float)number;
+  }
+  if (!leme_render_shader_set_value(server, shader, index, setting)) {
+    return set_err(error, LEME_CONTROL_UNSUPPORTED, "shaders are not running");
+  }
+  leme_render_refresh_views(server);
+  leme_render_shader_apply_outputs(server);
+  *applied = true;
+  return LEME_CONTROL_OK;
+}
+#endif
+
 static enum leme_control_code
 leme_config_live_set(struct leme_server *server, const char *const *path,
                      size_t path_count, const struct leme_public_value *value,
                      bool *applied, struct leme_control_error *error) {
   *applied = false;
+#ifdef LEME_HAVE_EFFECTS
+  if (strcmp(path[0], "shader") == 0) {
+    return leme_config_live_set_shader(server, path, path_count, value, applied,
+                                       error);
+  }
+#endif
   struct leme_config_prepared_set *prep = NULL;
   enum leme_control_code code =
       prepare_set(server, path, path_count, value, &prep, error);

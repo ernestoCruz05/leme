@@ -47,6 +47,7 @@ nav:
       - Appearance: configuration/appearance.md
       - Animation: configuration/animation.md
       - Window rules: configuration/window-rules.md
+      - Shaders: configuration/shaders.md
       - Scratchpads: configuration/scratchpads.md
       - Outputs: configuration/outputs.md
       - Keyboard: configuration/keyboard.md

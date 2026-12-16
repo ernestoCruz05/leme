@@ -38,9 +38,11 @@ if get_option('effects')
     default_options: ['examples=false', 'default_library=static'])
   wlroots_dep = wlroots_proj.get_variable('wlroots')
   add_project_arguments('-DLEME_HAVE_EFFECTS', language: 'c')
+  leme_effects_sources = files('src/render/shader.c')
 else
   wlroots_dep = dependency('wlroots-0.20', version: ['>=0.20.0', '<0.21.0'],
     allow_fallback: false)
+  leme_effects_sources = []
 endif
 wayland_server_dep = dependency('wayland-server', version: '>=1.22')
 xkbcommon_dep = dependency('xkbcommon', version: '>=1.5')
@@ -91,6 +93,7 @@ leme_sources = files(
   'src/core/session_environment.c',
   'src/config/check.c',
   'src/config/config.c',
+  'src/config/shader.c',
   'src/config/diagnostics.c',
   'src/config/envfile.c',
   'src/config/expand.c',
@@ -203,6 +206,7 @@ leme_sources = files(
   'src/ipc/ipc.c',
 )
 leme_sources += [output_power_header, decoration_header, decoration_code]
+leme_sources += leme_effects_sources
 leme_sources += leme_public_core_sources
 leme_public_model_sources = files('src/public/schema.c', 'src/public/model.c', 'src/public/model-cache.c', 'src/public/identity.c')
 leme_control_core_sources = files('src/control/limits.c', 'src/control/decode.c', 'src/control/number.c', 'src/control/source.c', 'src/control/request.c', 'src/control/registry.c', 'src/control/types.c', 'src/control/control.c', 'src/control/expr.c', 'src/control/validate.c', 'src/control/eval.c', 'src/control/eval-scalar.c', 'src/control/eval-lookup.c', 'src/control/eval-collection.c', 'src/control/act.c', 'src/core/command_parse.c')

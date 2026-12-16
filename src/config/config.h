@@ -3,6 +3,7 @@
 
 #include "config/diagnostics.h"
 #include "config/expand.h"
+#include "config/shader.h"
 #include "config/source_table.h"
 #include "core/leme.h"
 #include "input/input.h"
@@ -75,6 +76,7 @@ struct leme_output_config {
   uint32_t rotate_allow;
   bool hdr;
   uint32_t sdr_brightness;
+  char *shader;
 };
 
 enum leme_secondary_gpu {
@@ -156,6 +158,7 @@ enum leme_window_rule_field {
   LEME_WINDOW_RULE_FULLSCREEN = 1 << 2,
   LEME_WINDOW_RULE_OUTPUT = 1 << 3,
   LEME_WINDOW_RULE_OPACITY = 1 << 4,
+  LEME_WINDOW_RULE_SHADER = 1 << 5,
 };
 
 struct leme_window_rule {
@@ -169,6 +172,7 @@ struct leme_window_rule {
   bool fullscreen;
   char *output;
   double opacity;
+  char *shader;
 };
 
 enum leme_pointer_accel_profile {
@@ -455,6 +459,7 @@ struct leme_config {
   int blur;
   float border_active[4];
   float border_inactive[4];
+  char *border_shader;
   struct leme_desk_style *desk_style;
   struct leme_desktop_menu_list desktop_menus[LEME_DESKTOP_MENU_COUNT];
   double opacity_active;
@@ -472,6 +477,8 @@ struct leme_config {
   struct leme_overview_settings overview;
   struct leme_window_rule *window_rules;
   size_t window_rule_count;
+  struct leme_shader_config *shaders;
+  size_t shader_count;
   struct leme_keyboard_layout *keyboard_layouts;
   size_t keyboard_layout_count;
   char **keyboard_options;

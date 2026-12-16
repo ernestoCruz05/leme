@@ -289,6 +289,10 @@ static const struct leme_option leme_style_options[] = {
      .kind = LEME_OPTION_COLOR,
      .offset = offsetof(struct leme_config, border_inactive),
      .effect = LEME_OPTION_EFFECT_REDRAW},
+    {.name = "border_shader",
+     .kind = LEME_OPTION_CUSTOM,
+     .offset = offsetof(struct leme_config, border_shader),
+     .parse = leme_config_parse_shader_name},
     {.name = "opacity_active",
      .kind = LEME_OPTION_DECIMAL,
      .offset = offsetof(struct leme_config, opacity_active),
@@ -814,6 +818,7 @@ static const struct leme_config_block leme_config_blocks[] = {
     {.name = "desktop_menu",
      .kind = LEME_CONFIG_BLOCK_REPEAT,
      .parse_state = leme_config_parse_desktop_menu_block},
+    {.name = "shader", .kind = LEME_CONFIG_BLOCK_REPEAT},
 };
 
 #define LEME_CONFIG_BLOCK_COUNT LEME_OPTION_COUNT(leme_config_blocks)
@@ -944,6 +949,13 @@ struct leme_config *leme_config_load(const char *path, char **error) {
                                     leme_source_table_get(&config->sources, 0),
                                     path, &config->trails, &env_file, error)) {
     goto cleanup;
+  }
+  for (index = 0; index < expanded.directives_len; index++) {
+    if (strcmp(expanded.directives[index].name, "shader") == 0 &&
+        !leme_config_parse_shader(config, &expanded.directives[index], path,
+                                  error)) {
+      goto cleanup;
+    }
   }
   for (index = 0; index < expanded.directives_len; index++) {
     if (strcmp(expanded.directives[index].name, "gestures") == 0) {

@@ -20,6 +20,7 @@ struct leme_decoration_window;
 struct leme_desk_decoration;
 struct leme_publication_toplevel;
 struct leme_render_view_state;
+struct wlr_render_shader;
 struct leme_server;
 struct leme_sticky_member;
 struct leme_tag;
@@ -132,6 +133,7 @@ struct leme_view {
   uint32_t rule_fields;
   struct wl_event_source *open_animation_timeout;
   float render_opacity;
+  struct wlr_render_shader *render_shader;
   void *animation_state;
   struct leme_render_view_state *render_state;
   struct leme_publication_toplevel *publication;

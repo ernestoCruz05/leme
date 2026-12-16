@@ -4,6 +4,9 @@
 #include "config/option.h"
 
 #include "core/command.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 #include "core/server.h"
 #include "core/session_environment.h"
 #include "input/input.h"
@@ -474,6 +477,10 @@ bool leme_config_apply(struct leme_server *server, struct leme_config *next,
   }
   leme_scratchpad_reconcile_config(server, old, next);
   server->config = next;
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shaders_destroy(server->shaders);
+  server->shaders = leme_render_shaders_create(server, next);
+#endif
   leme_public_server_config_changed(server);
   leme_input_public_keymap_committed(server);
   leme_input_apply_keyboard_repeat(server);

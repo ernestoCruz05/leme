@@ -118,6 +118,31 @@ bool leme_config_copy_command(struct leme_command *destination,
   return true;
 }
 
+char *leme_config_resolve_path(const struct leme_config *config,
+                               const char *written) {
+  char path[PATH_MAX] = {0};
+  int length = 0;
+  if (written[0] == '/') {
+    length = snprintf(path, sizeof(path), "%s", written);
+  } else if (written[0] == '~' && written[1] == '/') {
+    const char *home = getenv("HOME");
+    if (home == NULL || home[0] == '\0') {
+      return NULL;
+    }
+    length = snprintf(path, sizeof(path), "%s%s", home, written + 1);
+  } else {
+    const char *slash =
+        config->path == NULL ? NULL : strrchr(config->path, '/');
+    const int directory = slash == NULL ? 0 : (int)(slash - config->path) + 1;
+    length = snprintf(path, sizeof(path), "%.*s%s", directory,
+                      config->path == NULL ? "" : config->path, written);
+  }
+  if (length < 0 || (size_t)length >= sizeof(path)) {
+    return NULL;
+  }
+  return strdup(path);
+}
+
 struct leme_config *leme_config_ref(struct leme_config *config) {
   if (config == NULL) {
     return NULL;
@@ -161,6 +186,7 @@ void leme_config_destroy(struct leme_config *config) {
   for (index = 0; index < config->output_count; index++) {
     free(config->outputs[index].name);
     free(config->outputs[index].relative_to);
+    free(config->outputs[index].shader);
   }
   free(config->outputs);
   leme_desk_style_destroy(config->desk_style);
@@ -182,8 +208,10 @@ void leme_config_destroy(struct leme_config *config) {
     free(config->window_rules[index].title);
     free(config->window_rules[index].output);
     free(config->window_rules[index].special);
+    free(config->window_rules[index].shader);
   }
   free(config->window_rules);
+  leme_config_shaders_finish(config);
   for (index = 0; index < config->pointer_rule_count; index++) {
     free(config->pointer_rules[index].name);
   }
@@ -223,6 +251,10 @@ void leme_config_destroy(struct leme_config *config) {
   leme_source_table_finish(&config->sources);
   leme_trail_table_finish(&config->trails);
   free(config->cursor.theme);
+  free(config->border_shader);
+  for (index = 0; index < LEME_ANIMATION_EVENT_COUNT; index++) {
+    free(config->animation[index].shader);
+  }
   free(config->path);
   free(config);
 }

@@ -16,6 +16,9 @@
 #include "shell/view.h"
 #include "shell/container.h"
 #include "desktop/frame.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 
 #include <limits.h>
 #include <math.h>
@@ -98,6 +101,10 @@ void leme_render_finish(struct leme_server *server) {
   if (server->scene != NULL) {
     wlr_scene_node_destroy(&server->scene->tree.node);
   }
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shaders_destroy(server->shaders);
+  server->shaders = NULL;
+#endif
   server->scene = NULL;
   server->scene_output_layout = NULL;
   server->scene_background = NULL;
@@ -146,6 +153,9 @@ bool leme_render_prepare_output_attachment(struct leme_output *output) {
   }
   output->scene_output =
       wlr_scene_output_create(output->server->scene, output->wlr_output);
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shader_apply_outputs(output->server);
+#endif
   return output->scene_output != NULL;
 }
 

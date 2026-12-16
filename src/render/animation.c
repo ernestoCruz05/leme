@@ -76,6 +76,7 @@ leme_animation_copy_children(struct leme_animation_copy_context context) {
 #ifdef LEME_HAVE_EFFECTS
       wlr_scene_rect_set_corner_radius(branch, rect->corner_radius,
                                        rect->border_thickness);
+      wlr_scene_rect_set_shader(branch, rect->shader);
 #endif
       copy = &branch->node;
       break;
@@ -103,6 +104,7 @@ leme_animation_copy_children(struct leme_animation_copy_context context) {
       wlr_scene_buffer_set_backdrop_blur(branch, buffer->backdrop_blur);
       wlr_scene_buffer_set_backdrop_blur_alpha(branch,
                                                buffer->backdrop_blur_alpha);
+      wlr_scene_buffer_set_shader(branch, buffer->shader);
 #endif
       copy = &branch->node;
       break;

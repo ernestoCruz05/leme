@@ -17,6 +17,9 @@
 #include "protocols/desktop.h"
 #include "public/server.h"
 #include "render/render.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 #include "shell/scratchpad.h"
 #include "shell/special.h"
 #include "shell/view.h"
@@ -36,6 +39,7 @@ struct leme_config_reload {
   struct leme_tags_resize *resizes;
   size_t resize_count;
   struct xkb_keymap *keymap;
+  struct leme_render_shaders *shaders;
   bool pointers_changed;
 };
 
@@ -300,6 +304,9 @@ leme_config_reload_prepare(struct leme_server *server, struct leme_config *next,
     }
   }
 
+#ifdef LEME_HAVE_EFFECTS
+  plan->shaders = leme_render_shaders_create(server, next);
+#endif
   if (server->config_store != NULL) {
     enum leme_control_code copy_code =
         leme_config_effective_copy(next, &plan->effective, error);
@@ -359,6 +366,12 @@ void leme_config_reload_commit(struct leme_server *server,
   }
   plan->next = NULL;
   plan->effective = NULL;
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shaders_destroy(server->shaders);
+  server->shaders = plan->shaders;
+  plan->shaders = NULL;
+  leme_render_shader_apply_outputs(server);
+#endif
 
   if (plan->keymap != NULL) {
     (void)leme_input_apply_keymap(server, plan->keymap);
@@ -435,6 +448,9 @@ void leme_config_reload_discard(struct leme_config_reload **plan_ptr) {
   if (plan->keymap != NULL) {
     xkb_keymap_unref(plan->keymap);
   }
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shaders_destroy(plan->shaders);
+#endif
   if (plan->effective != NULL) {
     leme_config_destroy(plan->effective);
   }

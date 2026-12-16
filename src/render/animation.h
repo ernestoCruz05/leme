@@ -59,6 +59,7 @@ struct leme_animation_settings {
   struct leme_animation_spring spring;
   uint32_t effects;
   double scale_from;
+  char *shader;
 };
 
 struct wlr_scene_tree;

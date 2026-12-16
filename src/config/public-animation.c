@@ -122,7 +122,7 @@ event_value(struct leme_public_builder *b,
             const struct leme_animation_settings *settings,
             struct leme_public_value **out) {
   struct leme_public_value *record = NULL, *effects = NULL;
-  if (leme_public_object(b, 8, &record) != LEME_PUBLIC_OK ||
+  if (leme_public_object(b, 9, &record) != LEME_PUBLIC_OK ||
       interpolation(b, record, settings->kind, settings->configured,
                     &settings->curve, &settings->opacity_curve,
                     &settings->spring) != LEME_PUBLIC_OK ||
@@ -137,7 +137,9 @@ event_value(struct leme_public_builder *b,
            ? leme_public_put_number(b, record, LEME_PUBLIC_TEXT("scale_from"),
                                     settings->scale_from)
            : leme_public_put_null(b, record, LEME_PUBLIC_TEXT("scale_from"))) !=
-          LEME_PUBLIC_OK)
+          LEME_PUBLIC_OK ||
+      leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("shader"),
+                           settings->shader) != LEME_PUBLIC_OK)
     return leme_public_builder_status(b);
   *out = record;
   return LEME_PUBLIC_OK;

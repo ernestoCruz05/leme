@@ -22,6 +22,7 @@
 
 struct leme_capture;
 struct leme_ipc;
+struct leme_render_shaders;
 struct leme_data;
 struct leme_decoration_protocol;
 struct leme_desktop;
@@ -142,6 +143,7 @@ struct leme_server {
   struct wlr_session *session;
   struct leme_gpu *gpu;
   struct wlr_renderer *renderer;
+  struct leme_render_shaders *shaders;
   uint32_t render_timing_seconds;
   bool arrange_instant;
   struct leme_view_refresh view_refresh;

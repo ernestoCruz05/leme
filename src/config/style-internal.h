@@ -29,8 +29,6 @@ struct leme_desk_style_property_info {
   int high;
 };
 
-#define LEME_DESK_STYLE_PATH_MAX 4096
-
 struct leme_desk_style_rule {
   struct leme_desk_look look;
   char *font;

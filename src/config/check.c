@@ -1,5 +1,8 @@
 #include "config/config.h"
 #include "config/render.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 
 #include <stdbool.h>
 #include <stdio.h>
@@ -36,6 +39,9 @@ int leme_config_check(const char *path, FILE *stream) {
   }
   free(error);
   error = NULL;
+#ifdef LEME_HAVE_EFFECTS
+  leme_render_shaders_check(config);
+#endif
   valid = leme_config_validate(config, &error);
   if (valid && config->diagnostics.count == 0) {
     fprintf(stream, "%s: no problems found\n", path);

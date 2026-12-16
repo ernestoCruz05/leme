@@ -218,7 +218,7 @@ static enum leme_public_status style_value(struct leme_public_builder *b,
   leme_desk_style_titlebar(config, &titlebar_style);
   if (outer_gaps_value(b, &config->gap_outer, &outer) != LEME_PUBLIC_OK ||
       titlebar_value(b, &titlebar_style, &titlebar) != LEME_PUBLIC_OK ||
-      leme_public_object(b, 13, &style) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 14, &style) != LEME_PUBLIC_OK ||
       leme_public_put_int(b, style, LEME_PUBLIC_TEXT("gap"), config->gap) !=
           LEME_PUBLIC_OK ||
       leme_public_object_set(b, style, LEME_PUBLIC_TEXT("gap_outer"), outer) !=
@@ -235,6 +235,8 @@ static enum leme_public_status style_value(struct leme_public_builder *b,
                 config->border_active) != LEME_PUBLIC_OK ||
       put_color(b, style, LEME_PUBLIC_TEXT("border_inactive"),
                 config->border_inactive) != LEME_PUBLIC_OK ||
+      leme_public_put_cstr(b, style, LEME_PUBLIC_TEXT("border_shader"),
+                           config->border_shader) != LEME_PUBLIC_OK ||
       leme_public_put_number(b, style, LEME_PUBLIC_TEXT("opacity_active"),
                              config->opacity_active) != LEME_PUBLIC_OK ||
       leme_public_put_number(b, style, LEME_PUBLIC_TEXT("opacity_inactive"),

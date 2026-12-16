@@ -66,6 +66,9 @@ struct leme_view_rules leme_view_rules_match(const struct leme_config *config,
     if ((rule->fields & LEME_WINDOW_RULE_OPACITY) != 0) {
       resolved.opacity = rule->opacity;
     }
+    if ((rule->fields & LEME_WINDOW_RULE_SHADER) != 0) {
+      resolved.shader = rule->shader;
+    }
     resolved.fields |= rule->fields;
   }
   return resolved;

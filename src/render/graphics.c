@@ -190,6 +190,13 @@ bool leme_graphics_effects_supported(const struct leme_server *server) {
 void leme_graphics_report_effects(const struct leme_server *server) {
   const struct leme_config *config = server->config;
 
+#ifndef LEME_HAVE_EFFECTS
+  if (config != NULL && config->shader_count > 0) {
+    wlr_log(WLR_ERROR, "%s",
+            "leme: shader blocks do nothing in a build without "
+            "-Deffects=true");
+  }
+#endif
   if (config == NULL || (config->blur <= 0 && config->corner_radius <= 0)) {
     return;
   }

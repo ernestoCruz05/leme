@@ -43,10 +43,11 @@ An empty block such as `open { }` turns that event on with the defaults below.
 | `effect` | `fade`, `scale`, both, or `none` | `fade` | what the animation does |
 | `opacity_curve` | a [curve](#curves) | same as `curve` | shape of the fade |
 | `scale_from` | `0.1` to `2.0` | `0.92` | size an opening window starts at, and a closing one ends at |
+| `shader` | a [shader](shaders.md) name | none | draws the window through that shader while it animates |
 
-`effect`, `opacity_curve` and `scale_from` only apply to `open` and `close`. On
-desktop tags, `move` also animates maximize, `snap`, containers and minimizing.
-Switching a tag to or from the desktop layout uses `move` too.
+`effect`, `opacity_curve`, `scale_from` and `shader` only apply to `open` and
+`close`. On desktop tags, `move` also animates maximize, `snap`, containers and
+minimizing. Switching a tag to or from the desktop layout uses `move` too.
 
 ## Springs
 

@@ -442,6 +442,11 @@ static const struct leme_option leme_window_options[] = {
      .min = 0.0,
      .max = 1.0,
      .field = LEME_WINDOW_RULE_OPACITY},
+    {.name = "shader",
+     .kind = LEME_OPTION_CUSTOM,
+     .offset = offsetof(struct leme_window_rule, shader),
+     .parse = leme_config_parse_shader_name,
+     .field = LEME_WINDOW_RULE_SHADER},
 };
 
 static const struct leme_option_block leme_window_block = {
@@ -971,6 +976,7 @@ bool leme_config_parse_output(struct leme_config *config,
     OUTPUT_ROTATE_ALLOW = 1 << 11,
     OUTPUT_HDR = 1 << 12,
     OUTPUT_SDR_BRIGHTNESS = 1 << 13,
+    OUTPUT_SHADER = 1 << 14,
   };
   struct leme_output_config *target;
   uint32_t seen = 0;
@@ -1198,6 +1204,23 @@ bool leme_config_parse_output(struct leme_config *config,
         return false;
       }
       target->sdr_brightness = (uint32_t)brightness;
+    } else if (strcmp(entry->name, "shader") == 0) {
+      field = OUTPUT_SHADER;
+      if (!leme_config_shader_known(config, entry->params[0])) {
+        if (!leme_config_reject(config, entry, 0,
+                                "no shader block is named `%s`",
+                                entry->params[0])) {
+          return false;
+        }
+      } else {
+        free(target->shader);
+        target->shader = strdup(entry->params[0]);
+        if (target->shader == NULL) {
+          leme_config_set_error(error, "%s:%d: out of memory", path,
+                                entry->lineno);
+          return false;
+        }
+      }
     } else {
       leme_config_set_error(error, "%s:%d: unknown output property %s", path,
                             entry->lineno, entry->name);

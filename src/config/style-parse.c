@@ -148,31 +148,6 @@ static bool leme_desk_style_layout(struct leme_config *config,
   return true;
 }
 
-static char *leme_desk_style_icon_path(const struct leme_config *config,
-                                       const char *written) {
-  char path[LEME_DESK_STYLE_PATH_MAX] = {0};
-  int length = 0;
-  if (written[0] == '/') {
-    length = snprintf(path, sizeof(path), "%s", written);
-  } else if (written[0] == '~' && written[1] == '/') {
-    const char *home = getenv("HOME");
-    if (home == NULL || home[0] == '\0') {
-      return NULL;
-    }
-    length = snprintf(path, sizeof(path), "%s%s", home, written + 1);
-  } else {
-    const char *slash =
-        config->path == NULL ? NULL : strrchr(config->path, '/');
-    const int directory = slash == NULL ? 0 : (int)(slash - config->path) + 1;
-    length = snprintf(path, sizeof(path), "%.*s%s", directory,
-                      config->path == NULL ? "" : config->path, written);
-  }
-  if (length < 0 || (size_t)length >= sizeof(path)) {
-    return NULL;
-  }
-  return strdup(path);
-}
-
 static bool leme_desk_style_suffix(const char *path, const char *suffix) {
   const size_t length = strlen(path);
   const size_t ending = strlen(suffix);
@@ -237,7 +212,7 @@ static bool leme_desk_style_value(struct leme_config *config,
       return false;
     }
     if (!font && (strchr(name, '/') != NULL || name[0] == '~')) {
-      char *folder = leme_desk_style_icon_path(config, name);
+      char *folder = leme_config_resolve_path(config, name);
       struct stat status = {0};
       if (folder == NULL || stat(folder, &status) != 0 ||
           !S_ISDIR(status.st_mode) || access(folder, R_OK | X_OK) != 0) {
@@ -319,7 +294,7 @@ static bool leme_desk_style_value(struct leme_config *config,
                                    "icon must be a .svg or .png file");
       return false;
     }
-    char *path = leme_desk_style_icon_path(config, value);
+    char *path = leme_config_resolve_path(config, value);
     if (path == NULL) {
       *fatal =
           !leme_config_reject(config, entry, 0, "icon path cannot be expanded");

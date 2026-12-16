@@ -18,6 +18,9 @@
 #include "shell/container.h"
 #include "workspace/tag.h"
 #include "render/workspace_transition.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 
 #include <limits.h>
 #include <stdint.h>
@@ -166,6 +169,7 @@ struct leme_render_view_animation {
   bool flying;
   struct leme_box current;
   struct leme_render_view_copy redrawn;
+  struct wlr_render_shader *shader;
 };
 
 static void
@@ -388,6 +392,10 @@ void leme_render_view_destroy(struct leme_view *view) {
   leme_capture_invalidate_view(view);
   leme_desk_decoration_view_finish(view);
   leme_render_view_tracking_finish(view);
+#ifdef LEME_HAVE_EFFECTS
+  wlr_render_shader_unref(view->render_shader);
+  view->render_shader = NULL;
+#endif
   if (view->kind == LEME_VIEW_XDG && view->xdg_toplevel != NULL) {
     view->xdg_toplevel->base->data = NULL;
     if (view->render_tree != NULL) {
@@ -543,6 +551,22 @@ static float leme_render_view_effective_opacity(const struct leme_view *view) {
                                                     : view->render_opacity;
 }
 
+#ifdef LEME_HAVE_EFFECTS
+static void leme_render_view_apply_shader(struct wlr_scene_buffer *buffer,
+                                          int sx, int sy, void *data) {
+  (void)sx;
+  (void)sy;
+  wlr_scene_buffer_set_shader(buffer, data);
+}
+
+static void leme_render_view_shader_progress(struct wlr_scene_buffer *buffer,
+                                             int sx, int sy, void *data) {
+  (void)sx;
+  (void)sy;
+  wlr_scene_buffer_set_shader_progress(buffer, *(const float *)data);
+}
+#endif
+
 static void leme_render_view_apply_cached_opacity(struct leme_view *view) {
   float opacity;
 
@@ -552,6 +576,11 @@ static void leme_render_view_apply_cached_opacity(struct leme_view *view) {
   opacity = leme_render_view_effective_opacity(view);
   wlr_scene_node_for_each_buffer(&view->scene_tree->node,
                                  leme_render_view_apply_opacity, &opacity);
+#ifdef LEME_HAVE_EFFECTS
+  wlr_scene_node_for_each_buffer(&view->scene_tree->node,
+                                 leme_render_view_apply_shader,
+                                 view->render_shader);
+#endif
 }
 
 /* A espessura nunca é escalada; só cede quando a caixa não a comporta. */
@@ -708,6 +737,9 @@ leme_render_tracker_apply_opacity(struct leme_render_surface_tracker *tracker) {
   if (tracker->buffer != NULL) {
     wlr_scene_buffer_set_opacity(tracker->buffer,
                                  leme_render_view_effective_opacity(view));
+#ifdef LEME_HAVE_EFFECTS
+    wlr_scene_buffer_set_shader(tracker->buffer, view->render_shader);
+#endif
   }
 }
 
@@ -916,10 +948,25 @@ void leme_render_view_set_activated(struct leme_view *view, bool activated) {
                                 leme_view_title(view));
   view->render_opacity =
       leme_render_view_opacity(config, activated, view->fullscreen, &rules);
+#ifdef LEME_HAVE_EFFECTS
+  struct wlr_render_shader *shader = leme_render_shader_find(
+      view->server,
+      (rules.fields & LEME_WINDOW_RULE_SHADER) != 0 ? rules.shader : NULL,
+      WLR_RENDER_SHADER_WINDOW);
+  if (view->render_shader != shader) {
+    wlr_render_shader_unref(view->render_shader);
+    view->render_shader = shader != NULL ? wlr_render_shader_ref(shader) : NULL;
+  }
+  struct wlr_render_shader *border_shader = leme_render_shader_find(
+      view->server, config->border_shader, WLR_RENDER_SHADER_BORDER);
+#endif
   color = activated ? config->border_active : config->border_inactive;
   for (index = 0; index < LEME_ARRAY_LENGTH(view->border); index++) {
     if (view->border[index] != NULL) {
       wlr_scene_rect_set_color(view->border[index], color);
+#ifdef LEME_HAVE_EFFECTS
+      wlr_scene_rect_set_shader(view->border[index], border_shader);
+#endif
     }
   }
   leme_render_view_sync_presentation(view);
@@ -1650,11 +1697,21 @@ leme_render_view_animation_apply(void *data,
   leme_render_view_round_content(&state->content_bases, ratio_x, ratio_y,
                                  content, insets);
   leme_render_view_animation_fade(state, (float)frame->opacity);
+#ifdef LEME_HAVE_EFFECTS
+  if (state->shader != NULL) {
+    float progress = (float)frame->scalar;
+    wlr_scene_node_for_each_buffer(&state->root->node,
+                                   leme_render_view_shader_progress, &progress);
+  }
+#endif
 }
 
 static void leme_render_view_animation_done(void *data) {
   struct leme_render_view_animation *state = data;
 
+#ifdef LEME_HAVE_EFFECTS
+  wlr_render_shader_unref(state->shader);
+#endif
   wl_array_release(&state->content_bases);
   wl_array_release(&state->decoration_bases);
   wl_array_release(&state->shell_bases);
@@ -1821,6 +1878,8 @@ leme_render_view_animation_spec(struct leme_box final,
       .opacity_curve = settings->opacity_curve,
       .kind = settings->kind,
       .spring = settings->spring,
+      .from_scalar = opening ? 0.0 : 1.0,
+      .to_scalar = opening ? 1.0 : 0.0,
   };
 }
 
@@ -1876,7 +1935,13 @@ static void
 leme_render_view_animation_begin(struct leme_view *view,
                                  const struct leme_animation_settings *settings,
                                  bool opening) {
-  if (settings->effects == 0) {
+#ifdef LEME_HAVE_EFFECTS
+  struct wlr_render_shader *shader = leme_render_shader_find(
+      view->server, settings->shader, WLR_RENDER_SHADER_WINDOW);
+#else
+  struct wlr_render_shader *shader = NULL;
+#endif
+  if (settings->effects == 0 && shader == NULL) {
     goto abandon;
   }
   struct leme_render_view_animation *state =
@@ -1884,6 +1949,16 @@ leme_render_view_animation_begin(struct leme_view *view,
   if (state == NULL) {
     goto abandon;
   }
+#ifdef LEME_HAVE_EFFECTS
+  if (shader != NULL && state->root != NULL) {
+    float progress = opening ? 0.0f : 1.0f;
+    state->shader = wlr_render_shader_ref(shader);
+    wlr_scene_node_for_each_buffer(&state->root->node,
+                                   leme_render_view_apply_shader, shader);
+    wlr_scene_node_for_each_buffer(&state->root->node,
+                                   leme_render_view_shader_progress, &progress);
+  }
+#endif
   state->restore_on_done = opening;
   view->animation_state = state;
   const struct leme_animation_spec spec =

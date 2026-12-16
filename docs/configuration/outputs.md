@@ -32,6 +32,7 @@ output "HDMI-A-1" {
 | `adaptive_sync` | `true`, `false`, `fullscreen` | adaptive sync (VRR), off by default and ignored where unsupported; `fullscreen` turns it on only while a window is fullscreen |
 | `hdr` | `true`, `false` | [HDR](#hdr) on a monitor that advertises it, off by default |
 | `sdr_brightness` | `80` to `1000` cd/m² | white of SDR windows while HDR is on, `203` by default |
+| `shader` | a [shader](shaders.md) name or `none` | draws the output through that shader |
 
 `wlr-randr` lists connector names and modes. A block takes one relation, and
 `position` wins over it. Outputs that cannot be placed go to the right.

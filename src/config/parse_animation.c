@@ -307,6 +307,14 @@ leme_config_parse_not_applicable(const struct leme_option_parse *parse) {
                             parse->option->name, parse->block->name);
 }
 
+static enum leme_option_result
+leme_config_parse_shader_elsewhere(const struct leme_option_parse *parse) {
+  return leme_option_reject(
+      parse, -1, NULL,
+      "`shader` only works in the `open` and `close` animations, not `%s`",
+      parse->block->name);
+}
+
 static const struct leme_option leme_animation_window_options[] = {
     {.name = "effect",
      .kind = LEME_OPTION_CUSTOM,
@@ -336,6 +344,10 @@ static const struct leme_option leme_animation_window_options[] = {
      .kind = LEME_OPTION_CUSTOM,
      .flags = LEME_OPTION_MULTI,
      .parse = leme_config_parse_event_spring},
+    {.name = "shader",
+     .kind = LEME_OPTION_CUSTOM,
+     .offset = offsetof(struct leme_animation_settings, shader),
+     .parse = leme_config_parse_shader_name},
 };
 
 static const struct leme_option leme_animation_move_options[] = {
@@ -364,6 +376,10 @@ static const struct leme_option leme_animation_move_options[] = {
      .kind = LEME_OPTION_CUSTOM,
      .flags = LEME_OPTION_MULTI,
      .parse = leme_config_parse_event_spring},
+    {.name = "shader",
+     .kind = LEME_OPTION_CUSTOM,
+     .flags = LEME_OPTION_MULTI,
+     .parse = leme_config_parse_shader_elsewhere},
 };
 
 static bool leme_config_parse_animation_event(
@@ -384,6 +400,8 @@ static bool leme_config_parse_animation_event(
   settings->scale_from = window_effects ? 0.92 : 1.0;
   settings->kind = LEME_ANIMATION_KIND_EASING;
   settings->spring = (struct leme_animation_spring){0};
+  free(settings->shader);
+  settings->shader = NULL;
   if (leme_option_parse_block(config, directive, &block, settings, &seen,
                               NULL) == LEME_OPTION_FATAL) {
     return false;
@@ -391,9 +409,10 @@ static bool leme_config_parse_animation_event(
   if ((seen & LEME_ANIMATION_SEEN_OPACITY_CURVE) == 0) {
     settings->opacity_curve = settings->curve;
   }
-  settings->configured = (settings->kind == LEME_ANIMATION_KIND_SPRING ||
-                          settings->duration_ms > 0) &&
-                         (!window_effects || settings->effects != 0);
+  settings->configured =
+      (settings->kind == LEME_ANIMATION_KIND_SPRING ||
+       settings->duration_ms > 0) &&
+      (!window_effects || settings->effects != 0 || settings->shader != NULL);
   return true;
 }
 

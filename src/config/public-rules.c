@@ -219,7 +219,8 @@ output_value(struct leme_public_builder *b,
   const bool relative = output->relation != LEME_OUTPUT_RELATION_NONE;
   const size_t count = 1u + (size_t)output->has_mode +
                        (size_t)output->has_position +
-                       (output->configured ? 10u : 0u) + (relative ? 2u : 0u);
+                       (output->configured ? 10u : 0u) + (relative ? 2u : 0u) +
+                       (output->shader != NULL ? 1u : 0u);
   struct leme_public_value *record = NULL;
   if (leme_public_object(b, count, &record) != LEME_PUBLIC_OK ||
       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("name"), output->name) !=
@@ -285,6 +286,9 @@ output_value(struct leme_public_builder *b,
                             (int64_t)output->sdr_brightness) != LEME_PUBLIC_OK)
       return leme_public_builder_status(b);
   }
+  if (output->shader != NULL && put_name(b, record, LEME_PUBLIC_TEXT("shader"),
+                                         output->shader) != LEME_PUBLIC_OK)
+    return leme_public_builder_status(b);
   *out = record;
   return LEME_PUBLIC_OK;
 }
@@ -419,7 +423,7 @@ window_assignments(struct leme_public_builder *b,
                    struct leme_public_value **out) {
   const uint32_t known = LEME_WINDOW_RULE_TAG | LEME_WINDOW_RULE_FLOATING |
                          LEME_WINDOW_RULE_FULLSCREEN | LEME_WINDOW_RULE_OUTPUT |
-                         LEME_WINDOW_RULE_OPACITY;
+                         LEME_WINDOW_RULE_OPACITY | LEME_WINDOW_RULE_SHADER;
   if ((rule->fields & ~known) != 0)
     return leme_public_fail(b, LEME_PUBLIC_INVALID);
   struct leme_public_value *record = NULL;
@@ -446,7 +450,10 @@ window_assignments(struct leme_public_builder *b,
                             rule->output) != LEME_PUBLIC_OK) ||
       ((rule->fields & LEME_WINDOW_RULE_OPACITY) != 0 &&
        leme_public_put_number(b, record, LEME_PUBLIC_TEXT("opacity"),
-                              rule->opacity) != LEME_PUBLIC_OK))
+                              rule->opacity) != LEME_PUBLIC_OK) ||
+      ((rule->fields & LEME_WINDOW_RULE_SHADER) != 0 &&
+       leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("shader"),
+                            rule->shader) != LEME_PUBLIC_OK))
     return leme_public_builder_status(b);
   *out = record;
   return LEME_PUBLIC_OK;

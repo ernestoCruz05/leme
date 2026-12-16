@@ -221,6 +221,15 @@ static bool leme_server_load_config(struct leme_server *server) {
 }
 
 bool leme_server_init(struct leme_server *server) {
+  sigset_t handled;
+
+  (void)sigemptyset(&handled);
+  for (size_t index = 0; index < LEME_ARRAY_LENGTH(leme_server_signals);
+       index++) {
+    (void)sigaddset(&handled, leme_server_signals[index]);
+  }
+  (void)sigprocmask(SIG_BLOCK, &handled, NULL);
+
   memset(server, 0, sizeof(*server));
   wl_list_init(&server->new_output.link);
   wl_list_init(&server->session_active.link);

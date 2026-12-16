@@ -26,6 +26,7 @@ running config in place. See [configuration errors](config-errors.md).
 | [Appearance](appearance.md) | gaps, borders, opacity, rounding, blur |
 | [Animation](animation.md) | window, layout and workspace animations |
 | [Window rules](window-rules.md) | per-app tag, output, floating and opacity |
+| [Shaders](shaders.md) | GLSL shaders on windows, borders and outputs |
 | [Scratchpads](scratchpads.md) | the scratchpad pool and named scratchpads |
 | [Outputs](outputs.md) | modes, placement, scale, behavior across outputs |
 | [Keyboard](keyboard.md) | XKB layouts and repeat |

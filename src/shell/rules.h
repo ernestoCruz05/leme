@@ -13,6 +13,7 @@ struct leme_view_rules {
   bool fullscreen;
   const char *output;
   double opacity;
+  const char *shader;
 };
 
 struct leme_view_rules leme_view_rules_match(const struct leme_config *config,

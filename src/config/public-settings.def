@@ -106,6 +106,8 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("border_inactive", COLOR, false, true, NULL, SENSITIVE, ALWAYS,
                  "config_writes",
                  "Inactive border color normalized to uppercase #RRGGBBAA"),
+    PUBLIC_FIELD("border_shader", NONEMPTY, true, true, NULL, SENSITIVE,
+                 EFFECTS, NULL, "Border shader name, none, or null"),
     PUBLIC_FIELD("opacity_active", RATIO, false, true, "ratio", SENSITIVE,
                  ALWAYS, "config_writes", "Active view opacity"),
     PUBLIC_FIELD("opacity_inactive", RATIO, false, true, "ratio", SENSITIVE,
@@ -271,7 +273,9 @@ PUBLIC_SCHEMA(
                  "True drives the output in BT.2020 and PQ when it can"),
     PUBLIC_FIELD("sdr_brightness", SDR_BRIGHTNESS, false, false, "cd/m²",
                  SENSITIVE, ALWAYS, NULL,
-                 "Brightness of SDR white on the output while HDR is on"))
+                 "Brightness of SDR white on the output while HDR is on"),
+    PUBLIC_FIELD("shader", NONEMPTY, false, false, NULL, SENSITIVE, ALWAYS,
+                 NULL, "Output shader name, or none"))
 PUBLIC_SCHEMA(CONFIGURED_MODE, "configured_mode", false,
               PUBLIC_FIELD("width", POSITIVE_INT, false, true, "physical_px",
                            SENSITIVE, ALWAYS, NULL, "Requested physical width"),
@@ -543,7 +547,9 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("output", NONEMPTY, false, false, NULL, SENSITIVE, ALWAYS,
                  NULL, "Assigned connector name"),
     PUBLIC_FIELD("opacity", RATIO, false, false, "ratio", SENSITIVE, ALWAYS,
-                 NULL, "Assigned window opacity"))
+                 NULL, "Assigned window opacity"),
+    PUBLIC_FIELD("shader", NONEMPTY, false, false, NULL, SENSITIVE, ALWAYS,
+                 NULL, "Assigned shader name, or none"))
 PUBLIC_SCHEMA(
     SCRATCHPAD, "scratchpad", false,
     PUBLIC_FIELD("name", NONEMPTY, false, true, NULL, SENSITIVE, ALWAYS, NULL,
@@ -681,7 +687,9 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("effects", ANIMATION_EFFECTS, false, true, NULL, SENSITIVE,
                  ALWAYS, NULL, "Enabled effects ordered fade then scale"),
     PUBLIC_FIELD("scale_from", SCALE_FROM, true, true, "ratio", SENSITIVE,
-                 ALWAYS, NULL, "Initial scale when configured"))
+                 ALWAYS, NULL, "Initial scale when configured"),
+    PUBLIC_FIELD("shader", NONEMPTY, true, true, NULL, SENSITIVE, EFFECTS,
+                 NULL, "Shader drawn during open and close, or null"))
 PUBLIC_SCHEMA(
     WORKSPACE_ANIMATION, "workspace_animation", false,
     PUBLIC_FIELD("configured", BOOLEAN, false, true, NULL, SENSITIVE, ALWAYS,
