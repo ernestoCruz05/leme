@@ -6,10 +6,12 @@
 #include "workspace/tag.h"
 
 #include <limits.h>
+#include <linux/input-event-codes.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <strings.h>
 #include <unistd.h>
 #include <wlr/types/wlr_keyboard.h>
 #include <xkbcommon/xkbcommon-keysyms.h>
@@ -615,6 +617,25 @@ bool leme_pointer_choice_find(enum leme_pointer_choice choice, const char *text,
     }
   }
   return false;
+}
+
+bool leme_config_button_find(const char *text, uint32_t *button) {
+  const uint32_t count =
+      sizeof(leme_pointer_button_names) / sizeof(*leme_pointer_button_names);
+  int code = 0;
+
+  for (uint32_t i = 0; i < count; i++) {
+    if (strcasecmp(leme_pointer_button_names[i], text) == 0) {
+      *button = BTN_LEFT + i;
+      return true;
+    }
+  }
+  if (!leme_config_parse_nonnegative(text, &code) || code < BTN_LEFT ||
+      code >= BTN_JOYSTICK) {
+    return false;
+  }
+  *button = (uint32_t)code;
+  return true;
 }
 
 bool leme_config_set_default_keyboard(struct leme_config *config) {

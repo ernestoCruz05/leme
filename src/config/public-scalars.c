@@ -7,7 +7,10 @@
 #include "workspace/public.h"
 #include "workspace/tag.h"
 
+#include <inttypes.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
+#include <stdio.h>
 #include <wlr/types/wlr_keyboard.h>
 
 const char *leme_config_public_drop_mode(enum leme_drop_mode mode) {
@@ -428,6 +431,23 @@ static enum leme_public_status pointer_value(struct leme_public_builder *b,
   return LEME_PUBLIC_OK;
 }
 
+enum leme_public_status
+leme_config_public_button(struct leme_public_builder *b,
+                          struct leme_public_value *record,
+                          struct leme_public_text key, uint32_t button) {
+  char code[16] = {0};
+
+  if (button == 0)
+    return leme_public_put_null(b, record, key);
+  const char *name = leme_pointer_choice_name(LEME_POINTER_CHOICE_SCROLL_BUTTON,
+                                              button - BTN_LEFT);
+  if (name == NULL) {
+    (void)snprintf(code, sizeof(code), "%" PRIu32, button);
+    name = code;
+  }
+  return leme_public_put_cstr(b, record, key, name);
+}
+
 static enum leme_public_status gestures_value(struct leme_public_builder *b,
                                               const struct leme_config *config,
                                               struct leme_public_value **out) {
@@ -437,7 +457,7 @@ static enum leme_public_status gestures_value(struct leme_public_builder *b,
                            *binds = NULL, *overview = NULL, *special = NULL,
                            *touch = NULL;
   if (leme_public_object(b, 6, &gestures) != LEME_PUBLIC_OK ||
-      leme_public_object(b, 7, &workspace) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 8, &workspace) != LEME_PUBLIC_OK ||
       put_enum(b, workspace, LEME_PUBLIC_TEXT("mode"),
                leme_choice_gesture_mode[settings->mode]) != LEME_PUBLIC_OK ||
       leme_public_put_int(b, workspace, LEME_PUBLIC_TEXT("fingers"),
@@ -452,6 +472,8 @@ static enum leme_public_status gestures_value(struct leme_public_builder *b,
                           settings->velocity_window_ms) != LEME_PUBLIC_OK ||
       leme_public_put_bool(b, workspace, LEME_PUBLIC_TEXT("occupied"),
                            settings->occupied) != LEME_PUBLIC_OK ||
+      leme_config_public_button(b, workspace, LEME_PUBLIC_TEXT("button"),
+                                settings->button) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, gestures, LEME_PUBLIC_TEXT("workspace_switch"),
                              workspace) != LEME_PUBLIC_OK ||
       leme_public_object(b, 2, &edges) != LEME_PUBLIC_OK ||

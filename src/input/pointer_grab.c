@@ -1422,9 +1422,19 @@ bool leme_input_pointer_try_compositor_grab(
     const struct wlr_pointer_button_event *event, bool inhibited) {
   uint32_t modifiers = leme_input_modifiers(server);
 
-  if (event->state != WL_POINTER_BUTTON_STATE_PRESSED || modifiers == 0 ||
-      inhibited || leme_session_locked(server) || server->seat->drag != NULL ||
-      hit->view == NULL ||
+  if (event->state != WL_POINTER_BUTTON_STATE_PRESSED || inhibited ||
+      leme_session_locked(server) || server->seat->drag != NULL ||
+      hit->view == NULL) {
+    return false;
+  }
+  const struct leme_binding *bound =
+      leme_input_mouse_click_binding(server, event->button);
+  if (leme_input_mouse_grabs(bound)) {
+    return leme_input_pointer_start_compositor_grab(
+        hit->view, bound->command.type == LEME_COMMAND_GESTURE_RESIZE,
+        event->button);
+  }
+  if (modifiers == 0 ||
       (event->button != BTN_LEFT && event->button != BTN_RIGHT)) {
     return false;
   }

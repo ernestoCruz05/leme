@@ -107,6 +107,20 @@ struct leme_gesture_state {
   double zoom_content_x;
   double zoom_content_y;
   bool zoom_overview;
+  uint32_t button;
+  uint32_t held;
+};
+
+struct leme_mouse_bind_state {
+  uint32_t first;
+  uint32_t second;
+  uint32_t modifiers;
+  uint32_t swallow;
+  bool drags;
+  bool dragging;
+  bool used;
+  double dx;
+  double dy;
 };
 struct wlr_alpha_modifier_v1;
 struct wlr_color_manager_v1;
@@ -275,6 +289,7 @@ struct leme_server {
   struct wl_listener cursor_hold_end;
   struct leme_workspace_gesture_state gesture;
   struct leme_gesture_state gesture_route;
+  struct leme_mouse_bind_state mouse_bind;
   double scroll_travel[2];
   bool scroll_bound[2];
   uint32_t typed_msec;

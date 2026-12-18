@@ -94,8 +94,7 @@ leme_input_workspace_swipe_begin(struct leme_server *server,
   if (server == NULL || server->config == NULL || event == NULL) {
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
-  if (server->config->gestures.workspace_switch.fingers == 0 ||
-      event->fingers != server->config->gestures.workspace_switch.fingers) {
+  if (!leme_input_gesture_switches_tags(server, event)) {
     return LEME_WORKSPACE_SWIPE_IGNORED;
   }
 
@@ -114,8 +113,8 @@ leme_input_workspace_swipe_begin(struct leme_server *server,
   }
 
   device = event->device;
-  natural_scroll =
-      event->direct || leme_input_gesture_natural_scroll(server, device);
+  natural_scroll = event->direct || event->button != 0 ||
+                   leme_input_gesture_natural_scroll(server, device);
   focused_id = leme_output_tags(output)->focused_id;
   initial_pos = leme_tags_position(leme_output_tags(output));
 

@@ -24,7 +24,6 @@
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_seat.h>
 
-#define LEME_GESTURE_DECIDE_DISTANCE 16.0
 #define LEME_GESTURE_PINCH_DECIDE 0.1
 #define LEME_GESTURE_ROTATE_DECIDE 10.0
 
@@ -40,7 +39,7 @@ const struct leme_binding *leme_input_gesture_binding(
 
     if (binding->trigger != trigger || binding->fingers != fingers ||
         binding->modifiers != modifiers || binding->direction != direction ||
-        binding->edge != edge) {
+        binding->edge != edge || binding->held != 0) {
       continue;
     }
     if (binding->source == source) {
@@ -51,6 +50,20 @@ const struct leme_binding *leme_input_gesture_binding(
     }
   }
   return shared;
+}
+
+static const struct leme_binding *
+leme_input_gesture_swipe_binding(const struct leme_server *server,
+                                 enum leme_gesture_direction direction) {
+  const struct leme_gesture_state *state = &server->gesture_route;
+
+  return state->source == LEME_SOURCE_MOUSE
+             ? leme_input_mouse_binding(server, LEME_BINDING_BUTTON,
+                                        state->button, state->held,
+                                        state->modifiers, direction)
+             : leme_input_gesture_binding(
+                   server, state->source, LEME_BINDING_SWIPE, state->fingers,
+                   state->modifiers, direction, LEME_EDGE_NONE);
 }
 
 static bool leme_input_gesture_candidate(const struct leme_server *server,
@@ -410,8 +423,6 @@ static void leme_input_gesture_fire(struct leme_server *server) {
 
 static void leme_input_gesture_step(struct leme_server *server) {
   struct leme_gesture_state *state = &server->gesture_route;
-  const uint32_t fingers = state->fingers;
-  const uint32_t modifiers = state->modifiers;
   bool vertical = false;
   const int steps =
       leme_swipe_steps(&state->dx, &state->dy,
@@ -421,13 +432,12 @@ static void leme_input_gesture_step(struct leme_server *server) {
                 : (vertical ? LEME_GESTURE_UP : LEME_GESTURE_LEFT);
 
   const bool forward =
-      (steps > 0) != (state->source != LEME_SOURCE_TOUCH &&
+      (steps > 0) != (state->source == LEME_SOURCE_PAD &&
                       leme_input_gesture_natural_scroll(server, state->device));
 
   for (int fired = 0; fired < abs(steps) && state->stepping; fired++) {
-    const struct leme_binding *binding = leme_input_gesture_binding(
-        server, state->source, LEME_BINDING_SWIPE, fingers, modifiers,
-        direction, LEME_EDGE_NONE);
+    const struct leme_binding *binding =
+        leme_input_gesture_swipe_binding(server, direction);
 
     if (binding != NULL && binding->repeat) {
       leme_input_gesture_run(server, binding);
@@ -451,7 +461,9 @@ static void leme_input_gesture_advance(struct leme_server *server) {
 
 static enum leme_binding_source
 leme_input_gesture_source(const struct leme_gesture_event *event) {
-  return event->direct ? LEME_SOURCE_TOUCH : LEME_SOURCE_PAD;
+  return event->button != 0 ? LEME_SOURCE_MOUSE
+         : event->direct    ? LEME_SOURCE_TOUCH
+                            : LEME_SOURCE_PAD;
 }
 
 static bool leme_input_gesture_owns(const struct leme_server *server,
@@ -468,7 +480,7 @@ static bool leme_input_gesture_owns(const struct leme_server *server,
 static bool leme_input_gesture_forward(struct leme_server *server) {
   struct leme_gesture_state *state = &server->gesture_route;
 
-  if (state->source == LEME_SOURCE_TOUCH) {
+  if (state->source != LEME_SOURCE_PAD) {
     *state = (struct leme_gesture_state){0};
     return false;
   }
@@ -485,7 +497,8 @@ static void leme_input_gesture_start(struct leme_server *server,
       .route = LEME_GESTURE_ROUTE_FORWARD,
       .kind = kind,
       .fingers = event->fingers,
-      .modifiers = leme_input_modifiers(server),
+      .modifiers = event->button != 0 ? server->mouse_bind.modifiers
+                                      : leme_input_modifiers(server),
       .begin_msec = event->time_msec,
       .source = leme_input_gesture_source(event),
       .bindings = !leme_input_protocols_shortcuts_inhibited(server) &&
@@ -494,6 +507,8 @@ static void leme_input_gesture_start(struct leme_server *server,
                   server->seat->drag == NULL,
       .scale = 1.0,
       .device = event->device,
+      .button = event->button,
+      .held = event->held,
   };
 }
 
@@ -635,12 +650,23 @@ void leme_input_gesture_cancel(struct leme_server *server) {
     case LEME_BINDING_SWITCH:
     case LEME_BINDING_SCROLL:
     case LEME_BINDING_SCREEN:
+    case LEME_BINDING_BUTTON:
       break;
     }
     break;
   }
   }
   server->gesture_route = (struct leme_gesture_state){0};
+}
+
+bool leme_input_gesture_switches_tags(const struct leme_server *server,
+                                      const struct leme_gesture_event *event) {
+  const uint32_t fingers = server->config->gestures.workspace_switch.fingers;
+
+  return event->button != 0
+             ? leme_input_mouse_tag_drag(server, event->button, event->held,
+                                         server->mouse_bind.modifiers)
+             : fingers != 0 && event->fingers == fingers;
 }
 
 void leme_input_gesture_swipe_begin(struct leme_server *server,
@@ -656,10 +682,8 @@ void leme_input_gesture_swipe_begin(struct leme_server *server,
     return;
   }
   const struct leme_binding *grab =
-      state->bindings
-          ? leme_input_gesture_binding(
-                server, state->source, LEME_BINDING_SWIPE, event->fingers,
-                state->modifiers, LEME_GESTURE_NONE, LEME_EDGE_NONE)
+      state->bindings && state->source != LEME_SOURCE_MOUSE
+          ? leme_input_gesture_swipe_binding(server, LEME_GESTURE_NONE)
           : NULL;
   if (grab != NULL) {
     if (event->direct) {
@@ -675,22 +699,20 @@ void leme_input_gesture_swipe_begin(struct leme_server *server,
     }
     return;
   }
-  state->select =
-      state->bindings && server->overview != NULL &&
-      event->fingers == server->config->gestures.workspace_switch.fingers;
-  state->bindings =
-      state->bindings &&
-      leme_input_gesture_candidate(server, state->source, LEME_BINDING_SWIPE,
-                                   event->fingers, state->modifiers);
+  state->select = state->bindings && server->overview != NULL &&
+                  leme_input_gesture_switches_tags(server, event);
+  state->bindings = state->bindings &&
+                    (state->source == LEME_SOURCE_MOUSE
+                         ? leme_input_mouse_drags(server, state->button,
+                                                  state->held, state->modifiers)
+                         : leme_input_gesture_candidate(
+                               server, state->source, LEME_BINDING_SWIPE,
+                               event->fingers, state->modifiers));
   const bool taken =
       server->overview != NULL || leme_special_shown(server->focused_output) ||
       (state->bindings &&
-       (leme_input_gesture_binding(server, state->source, LEME_BINDING_SWIPE,
-                                   event->fingers, state->modifiers,
-                                   LEME_GESTURE_LEFT, LEME_EDGE_NONE) != NULL ||
-        leme_input_gesture_binding(
-            server, state->source, LEME_BINDING_SWIPE, event->fingers,
-            state->modifiers, LEME_GESTURE_RIGHT, LEME_EDGE_NONE) != NULL));
+       (leme_input_gesture_swipe_binding(server, LEME_GESTURE_LEFT) != NULL ||
+        leme_input_gesture_swipe_binding(server, LEME_GESTURE_RIGHT) != NULL));
   switch (taken ? LEME_WORKSPACE_SWIPE_IGNORED
                 : leme_input_workspace_swipe_begin(server, event)) {
   case LEME_WORKSPACE_SWIPE_IGNORED:
@@ -792,19 +814,15 @@ void leme_input_gesture_swipe_update(struct leme_server *server,
       : edge != LEME_EDGE_NONE
           ? leme_input_gesture_screen(server, state->modifiers, edge,
                                       event->screen_half)
-          : leme_input_gesture_binding(
-                server, state->source, LEME_BINDING_SWIPE, state->fingers,
-                state->modifiers, direction, LEME_EDGE_NONE);
+          : leme_input_gesture_swipe_binding(server, direction);
   const struct leme_binding *against =
       !state->bindings ? NULL
       : edge != LEME_EDGE_NONE
           ? leme_input_gesture_screen(server, state->modifiers,
                                       leme_input_gesture_across(edge),
                                       event->screen_half)
-          : leme_input_gesture_binding(
-                server, state->source, LEME_BINDING_SWIPE, state->fingers,
-                state->modifiers, leme_input_gesture_opposite(direction),
-                LEME_EDGE_NONE);
+          : leme_input_gesture_swipe_binding(
+                server, leme_input_gesture_opposite(direction));
   enum leme_gesture_axis axis = LEME_GESTURE_AXIS_NONE;
   const enum leme_gesture_axis_action action =
       leme_input_gesture_decide(server, binding, against, &axis);

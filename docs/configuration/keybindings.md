@@ -232,6 +232,31 @@ binds "common" {
 }
 ```
 
+## Mouse buttons
+
+Hold everything before the last `+`, then do the last part:
+
+```scfg
+binds "common" {
+    SUPER+button:middle        close_view
+    button:side+button:right   toggle_floating
+    button:side+scroll:up      spawn wpctl set-volume @DEFAULT_AUDIO_SINK@ 5%+
+    drag:side:up               toggle_overview
+    drag:extra:left            repeat focus left
+    ALT+button:left            gesture_move
+}
+```
+
+| Binding | What you do |
+| --- | --- |
+| `button:NAME` | click the button |
+| `drag:NAME:DIR` | hold the button and move the mouse `up`, `down`, `left` or `right` |
+| `button:NAME+button:NAME` | hold the first button and click the second |
+| `button:NAME+drag:NAME:DIR` | hold the first button and drag with the second |
+| `button:NAME+scroll:DIR` | hold the button and scroll |
+
+Press a button in `wev` to see its name or number.
+
 ## Lid and tablet switches
 
 The laptop lid and the tablet-mode switch are bound like keys, without

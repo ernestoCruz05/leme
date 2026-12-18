@@ -489,7 +489,7 @@ static enum leme_control_code command(struct leme_server *server,
     code = leme_control_refuse(error, LEME_CONTROL_INVALID_ARGUMENT,
                                cmd.type == LEME_COMMAND_GESTURE_ZOOM
                                    ? "only valid on a pinch binding"
-                                   : "only valid on a swipe binding");
+                                   : "only valid on a swipe or button binding");
   else if (server->config != NULL &&
            !leme_config_validate_command(server->config, &cmd))
     code = leme_control_refuse(error, LEME_CONTROL_INVALID_ARGUMENT,

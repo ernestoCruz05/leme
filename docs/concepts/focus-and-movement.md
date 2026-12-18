@@ -14,6 +14,7 @@ hides the others. At an output edge, `cross_output_focus` and
 
 Escape during a tiled drag puts the window back. On master-stack tags the drop
 swaps the two windows. Dragging onto another output needs `cross_output_drag`.
+Both drags can be bound to [other buttons](../configuration/keybindings.md#mouse-buttons).
 On desktop tags, windows also move by their titlebar; see
 [desktop layout](../configuration/desktop.md).
 

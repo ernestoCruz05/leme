@@ -6,6 +6,7 @@
 #include "config/scfg.h"
 
 #include <limits.h>
+#include <linux/input-event-codes.h>
 #include <math.h>
 #include <stdlib.h>
 #include <string.h>
@@ -31,6 +32,26 @@ leme_config_parse_swipe_fingers(const struct leme_option_parse *parse) {
   return LEME_OPTION_ACCEPTED;
 }
 
+static enum leme_option_result
+leme_config_parse_swipe_button(const struct leme_option_parse *parse) {
+  struct leme_workspace_switch_gesture_settings *settings = parse->target;
+  uint32_t button = 0;
+
+  if (!leme_config_button_find(parse->entry->params[0], &button)) {
+    return leme_option_reject(parse, 0, NULL,
+                              "`button` expects right, middle, side, extra, "
+                              "forward, back, task or a number from 273 to "
+                              "287");
+  }
+  if (button == BTN_LEFT) {
+    return leme_option_reject(parse, 0, NULL,
+                              "`button` can't be left: every left drag would "
+                              "switch tags");
+  }
+  settings->button = button;
+  return LEME_OPTION_ACCEPTED;
+}
+
 _Static_assert(sizeof(enum leme_workspace_gesture_mode) == sizeof(unsigned),
                "choice options are stored as unsigned");
 
@@ -38,6 +59,9 @@ static const struct leme_option leme_workspace_switch_options[] = {
     {.name = "fingers",
      .kind = LEME_OPTION_CUSTOM,
      .parse = leme_config_parse_swipe_fingers},
+    {.name = "button",
+     .kind = LEME_OPTION_CUSTOM,
+     .parse = leme_config_parse_swipe_button},
     {.name = "distance",
      .kind = LEME_OPTION_DECIMAL,
      .offset =

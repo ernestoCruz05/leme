@@ -20,6 +20,10 @@ leme_config_public_count(struct leme_public_builder *b,
                          struct leme_public_value *record,
                          struct leme_public_text key, size_t count);
 enum leme_public_status
+leme_config_public_button(struct leme_public_builder *b,
+                          struct leme_public_value *record,
+                          struct leme_public_text key, uint32_t button);
+enum leme_public_status
 leme_config_public_scalars(struct leme_public_builder *b,
                            const struct leme_config *config,
                            struct leme_public_value **out);

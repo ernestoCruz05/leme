@@ -185,6 +185,9 @@ static void leme_input_handle_motion(struct wl_listener *listener, void *data) {
     return;
   }
   leme_input_cursor_activity(server, event->time_msec);
+  if (leme_input_mouse_bind_motion(server, event)) {
+    return;
+  }
   if (leme_input_pointer_grab_active(server)) {
     wlr_cursor_move(server->cursor, &event->pointer->base, dx, dy);
     wlr_seat_pointer_notify_motion(server->seat, event->time_msec,
@@ -323,8 +326,27 @@ static void leme_input_handle_button(struct wl_listener *listener, void *data) {
     return;
   }
   leme_input_cursor_activity(server, event->time_msec);
-  (void)leme_input_pointer_button(server, event->time_msec, event->button,
-                                  event->state);
+  if (!leme_input_mouse_bind_button(server, event)) {
+    (void)leme_input_pointer_button(server, event->time_msec, event->button,
+                                    event->state);
+  }
+}
+
+static const struct leme_binding *
+leme_input_scroll_find(const struct leme_server *server, uint32_t modifiers,
+                       enum leme_gesture_direction direction) {
+  const struct leme_mouse_bind_state *mouse = &server->mouse_bind;
+  const struct leme_binding *held =
+      mouse->first == 0 || mouse->dragging
+          ? NULL
+          : leme_input_mouse_binding(server, LEME_BINDING_SCROLL, 0,
+                                     mouse->first, mouse->modifiers, direction);
+
+  return held != NULL
+             ? held
+             : leme_input_gesture_binding(server, LEME_SOURCE_PAD,
+                                          LEME_BINDING_SCROLL, 0, modifiers,
+                                          direction, LEME_EDGE_NONE);
 }
 
 static bool
@@ -355,13 +377,16 @@ leme_input_scroll_binding(struct leme_server *server,
                        leme_input_pointer_grab_active(server) ||
                        server->seat->drag != NULL;
 
-  server->scroll_bound[axis] =
-      !blocked && leme_input_gesture_binding(server, LEME_SOURCE_PAD,
-                                             LEME_BINDING_SCROLL, 0, modifiers,
-                                             direction, LEME_EDGE_NONE) != NULL;
-  if (!server->scroll_bound[axis]) {
+  const struct leme_binding *bound =
+      blocked ? NULL : leme_input_scroll_find(server, modifiers, direction);
+
+  server->scroll_bound[axis] = bound != NULL;
+  if (bound == NULL) {
     server->scroll_travel[axis] = 0.0;
     return false;
+  }
+  if (bound->held != 0) {
+    server->mouse_bind.used = true;
   }
   const bool wheel = (event->source == WL_POINTER_AXIS_SOURCE_WHEEL ||
                       event->source == WL_POINTER_AXIS_SOURCE_WHEEL_TILT) &&
@@ -372,8 +397,7 @@ leme_input_scroll_binding(struct leme_server *server,
 
   for (int fired = 0; fired < abs(steps); fired++) {
     const struct leme_binding *binding =
-        leme_input_gesture_binding(server, LEME_SOURCE_PAD, LEME_BINDING_SCROLL,
-                                   0, modifiers, direction, LEME_EDGE_NONE);
+        leme_input_scroll_find(server, modifiers, direction);
 
     if (binding == NULL) {
       break;

@@ -17,12 +17,14 @@ enum leme_binding_trigger {
   LEME_BINDING_SWITCH,
   LEME_BINDING_SCROLL,
   LEME_BINDING_SCREEN,
+  LEME_BINDING_BUTTON,
 };
 
 enum leme_binding_source {
   LEME_SOURCE_ANY,
   LEME_SOURCE_PAD,
   LEME_SOURCE_TOUCH,
+  LEME_SOURCE_MOUSE,
 };
 
 enum leme_switch_kind {
@@ -53,6 +55,8 @@ struct leme_binding {
   enum leme_binding_source source;
   enum leme_switch_kind switch_kind;
   bool switch_on;
+  uint32_t button;
+  uint32_t held;
   struct leme_command command;
   int lineno;
   bool repeat;
@@ -96,6 +100,9 @@ void leme_input_refresh_pointer_focus(struct leme_server *server,
 bool leme_input_idle(const struct leme_server *server);
 bool leme_input_interacting(const struct leme_server *server);
 uint32_t leme_input_modifiers(const struct leme_server *server);
+void leme_input_button_pair(uint32_t *held, uint32_t *button);
+bool leme_input_button_held_back(const struct leme_binding *binding,
+                                 uint32_t button);
 void leme_input_pointer_rebase(struct leme_server *server);
 bool leme_input_pointer_grab_active(const struct leme_server *server);
 bool leme_input_pointer_grabbing(const struct leme_server *server,

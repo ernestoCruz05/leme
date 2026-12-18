@@ -517,7 +517,9 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("velocity_window", POSITIVE_INT, false, true, "ms", SENSITIVE,
                  ALWAYS, "config_writes", "Velocity sampling window"),
     PUBLIC_FIELD("occupied", BOOLEAN, false, true, NULL, SENSITIVE, ALWAYS,
-                 "config_writes", "Swipe only through tags that have a window"))
+                 "config_writes", "Swipe only through tags that have a window"),
+    PUBLIC_FIELD("button", NONEMPTY, true, true, NULL, SENSITIVE, ALWAYS, NULL,
+                 "Mouse button that switches tags when dragged sideways"))
 PUBLIC_SCHEMA(PUBLICATION, "publication", false,
               PUBLIC_FIELD("activation", ACTIVATION, false, true, NULL,
                            SENSITIVE, ALWAYS, "config_writes",
@@ -600,11 +602,11 @@ PUBLIC_SCHEMA(
     PUBLIC_FIELD("kind", GESTURE_KIND, false, true, NULL, SENSITIVE, ALWAYS,
                  NULL, "Gesture kind"),
     PUBLIC_FIELD("fingers", GESTURE_FINGERS, false, true, NULL, SENSITIVE,
-                 ALWAYS, NULL, "Fingers on the touchpad; 0 for scroll"),
+                 ALWAYS, NULL, "Fingers on the touchpad; 0 for scroll and mouse buttons"),
     PUBLIC_FIELD(
         "direction", GESTURE_DIRECTION, true, true, NULL, SENSITIVE, ALWAYS,
         NULL,
-        "Direction the fingers move, or begin for a hold that runs at once; null for holds and directionless swipes"),
+        "Direction the fingers or mouse move, or begin for a hold that runs at once; null for holds and directionless swipes"),
     PUBLIC_FIELD(
         "edge", EDGE_SIDE, true, true, NULL, SENSITIVE, ALWAYS, NULL,
         "Touchpad edge the finger slides along, or screen edge the swipe starts at; null for other gestures"),
@@ -612,7 +614,11 @@ PUBLIC_SCHEMA(
         "half", EDGE_SIDE, true, true, NULL, SENSITIVE, ALWAYS, NULL,
         "Half of the screen edge; null for the whole edge and for other gestures"),
     PUBLIC_FIELD("source", GESTURE_SOURCE, true, true, NULL, SENSITIVE, ALWAYS,
-                 NULL, "Device kind the binding is limited to; null for any"))
+                 NULL, "Device kind the binding is limited to; null for any"),
+    PUBLIC_FIELD("button", NONEMPTY, true, true, NULL, SENSITIVE, ALWAYS, NULL,
+                 "Mouse button name or code; null for other gestures"),
+    PUBLIC_FIELD("held", NONEMPTY, true, true, NULL, SENSITIVE, ALWAYS, NULL,
+                 "Mouse button held at the same time; null for none"))
 PUBLIC_SCHEMA(SWITCH, "switch", false,
               PUBLIC_FIELD("kind", SWITCH_KIND, false, true, NULL, SENSITIVE,
                            ALWAYS, NULL, "Switch kind"),

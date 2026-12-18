@@ -131,6 +131,7 @@ leme_sources = files(
   'src/input/gesture_axis.c',
   'src/input/pinch_zoom.c',
   'src/input/ime.c',
+  'src/input/mouse_bind.c',
   'src/input/pointer.c',
   'src/input/pointer_device.c',
   'src/input/pointer_grab.c',

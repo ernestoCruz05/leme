@@ -7,6 +7,7 @@
 #include "core/command.h"
 
 #include <inttypes.h>
+#include <linux/input-event-codes.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -44,6 +45,8 @@ static bool leme_config_parse_trigger(const char *text,
   binding->source = LEME_SOURCE_ANY;
   binding->switch_kind = LEME_SWITCH_NONE;
   binding->switch_on = false;
+  binding->button = 0;
+  binding->held = 0;
   separator = strrchr(copy, '+');
   if (separator == NULL) {
     key = copy;
@@ -62,6 +65,11 @@ static bool leme_config_parse_trigger(const char *text,
        valid && token != NULL; token = strtok_r(NULL, "+", &save)) {
     uint32_t modifier;
 
+    if (strncasecmp(token, "button:", 7) == 0) {
+      valid = binding->held == 0 &&
+              leme_config_button_find(token + 7, &binding->held);
+      continue;
+    }
     if (strcasecmp(token, "SUPER") == 0) {
       modifier = WLR_MODIFIER_LOGO;
     } else if (strcasecmp(token, "ALT") == 0) {
@@ -111,7 +119,16 @@ static bool leme_config_parse_trigger(const char *text,
   } else if (strncasecmp(key, "screen:", 7) == 0) {
     binding->trigger = LEME_BINDING_SCREEN;
     gesture = key + 7;
+  } else if (strncasecmp(key, "button:", 7) == 0) {
+    binding->trigger = LEME_BINDING_BUTTON;
+    gesture = key + 7;
+  } else if (strncasecmp(key, "drag:", 5) == 0) {
+    binding->trigger = LEME_BINDING_BUTTON;
+    gesture = key + 5;
   }
+  valid =
+      valid && (binding->held == 0 || binding->trigger == LEME_BINDING_SCROLL ||
+                binding->trigger == LEME_BINDING_BUTTON);
   if (binding->source != LEME_SOURCE_ANY &&
       binding->trigger != LEME_BINDING_SWIPE &&
       binding->trigger != LEME_BINDING_PINCH &&
@@ -164,6 +181,13 @@ static bool leme_config_parse_trigger(const char *text,
   if (binding->trigger == LEME_BINDING_SCROLL) {
     valid = valid && direction == NULL;
     direction = gesture;
+  } else if (binding->trigger == LEME_BINDING_BUTTON) {
+    const bool drag = strncasecmp(key, "drag:", 5) == 0;
+
+    valid = valid && drag == (direction != NULL) &&
+            leme_config_button_find(gesture, &binding->button) &&
+            binding->held != binding->button;
+    leme_input_button_pair(&binding->held, &binding->button);
   } else if (binding->trigger == LEME_BINDING_EDGE) {
     binding->fingers = 1;
     binding->edge = leme_config_parse_edge_side(gesture);
@@ -200,6 +224,7 @@ static bool leme_config_parse_trigger(const char *text,
   }
   switch (binding->trigger) {
   case LEME_BINDING_SWIPE:
+  case LEME_BINDING_BUTTON:
     valid = valid && binding->direction != LEME_GESTURE_IN &&
             binding->direction != LEME_GESTURE_OUT &&
             binding->direction != LEME_GESTURE_BEGIN;
@@ -249,11 +274,29 @@ bool leme_config_bindings_overlap(const struct leme_binding *first,
     return first->switch_kind == second->switch_kind &&
            first->switch_on == second->switch_on;
   }
+  if (first->button != second->button || first->held != second->held) {
+    return false;
+  }
+  if (first->trigger == LEME_BINDING_BUTTON) {
+    return first->direction == second->direction;
+  }
   return first->fingers == second->fingers && first->edge == second->edge &&
          first->half == second->half && first->source == second->source &&
          (first->direction == second->direction ||
           first->direction == LEME_GESTURE_NONE ||
           second->direction == LEME_GESTURE_NONE);
+}
+
+static bool leme_config_button_grabs(const struct leme_binding *grab,
+                                     const struct leme_binding *other) {
+  return grab->trigger == LEME_BINDING_BUTTON &&
+         (grab->command.type == LEME_COMMAND_GESTURE_MOVE ||
+          grab->command.type == LEME_COMMAND_GESTURE_RESIZE) &&
+         grab->modifiers == other->modifiers &&
+         (grab->held == 0
+              ? leme_input_button_held_back(other, grab->button)
+              : other->trigger == LEME_BINDING_BUTTON &&
+                    other->button == grab->button && other->held == grab->held);
 }
 
 static bool leme_config_parse_command(struct leme_binding *binding,
@@ -497,6 +540,14 @@ bool leme_config_parse_bind_block(struct leme_config *config,
                          ? "switch bindings take no modifiers"
                          : "switches are switch:lid and switch:tablet, each "
                            "with on or off";
+      } else if (strstr(entry->name, "button:") != NULL ||
+                 strstr(entry->name, "drag:") != NULL) {
+        what = "mouse binding";
+        extra.help =
+            "a click is button:NAME and a drag is drag:NAME:DIR, with up, "
+            "down, left or right; names are left, right, middle, side, extra, "
+            "forward, back, task or a number from 272 to 287; button:NAME+ in "
+            "front of a button, drag or scroll means held";
       } else if (binding->trigger != LEME_BINDING_KEY ||
                  binding->source != LEME_SOURCE_ANY) {
         what = "gesture";
@@ -516,13 +567,27 @@ bool leme_config_parse_bind_block(struct leme_config *config,
       }
       continue;
     }
-    const bool stepped = binding->trigger == LEME_BINDING_SWIPE &&
+    if ((binding->held != 0 ? binding->held : binding->button) == BTN_LEFT &&
+        binding->modifiers == 0) {
+      const struct leme_reject_extra extra = {
+          .help = "add a modifier; plain left clicks belong to apps"};
+      if (!leme_config_reject_detailed(config, entry, -1, &extra,
+                                       "%s would take every left click",
+                                       entry->name)) {
+        free(binding_directives);
+        return false;
+      }
+      continue;
+    }
+    const bool stepped = (binding->trigger == LEME_BINDING_SWIPE ||
+                          binding->trigger == LEME_BINDING_BUTTON) &&
                          binding->direction != LEME_GESTURE_NONE;
     if (binding->trigger != LEME_BINDING_KEY && !stepped &&
         entry->params_len > 0 && strcmp(entry->params[0], "repeat") == 0) {
       if (!leme_config_reject(
               config, entry, 0,
-              "repeat only works on keys and swipes with a direction")) {
+              "repeat only works on keys, drags and swipes with a "
+              "direction")) {
         free(binding_directives);
         return false;
       }
@@ -542,6 +607,23 @@ bool leme_config_parse_bind_block(struct leme_config *config,
       const struct leme_reject_extra extra = {.help = help};
       if (!leme_config_reject_detailed(config, entry, -1, &extra,
                                        "%s overlaps the tag swipe",
+                                       entry->name)) {
+        free(binding_directives);
+        return false;
+      }
+      continue;
+    }
+    const uint32_t swipe_button = config->gestures.workspace_switch.button;
+    const bool swipe_drag = binding->trigger == LEME_BINDING_BUTTON &&
+                            binding->held == 0 && binding->modifiers == 0 &&
+                            binding->button == swipe_button;
+    if (swipe_drag && (binding->direction == LEME_GESTURE_LEFT ||
+                       binding->direction == LEME_GESTURE_RIGHT)) {
+      const struct leme_reject_extra extra = {
+          .help = "workspace_switch uses this button for left and right drags; "
+                  "add a modifier to bind them"};
+      if (!leme_config_reject_detailed(config, entry, -1, &extra,
+                                       "%s overlaps the tag drag",
                                        entry->name)) {
         free(binding_directives);
         return false;
@@ -588,14 +670,17 @@ bool leme_config_parse_bind_block(struct leme_config *config,
     const bool free_gesture =
         (pinch || binding->trigger == LEME_BINDING_SWIPE) &&
         binding->direction == LEME_GESTURE_NONE;
-    if (gesture_command != free_gesture || (gesture_command && zoom != pinch)) {
+    const bool click = binding->trigger == LEME_BINDING_BUTTON &&
+                       binding->direction == LEME_GESTURE_NONE && !zoom;
+    if (!click && (gesture_command != free_gesture ||
+                   (gesture_command && zoom != pinch))) {
       leme_command_finish(&binding->command);
       const bool kept =
           gesture_command
               ? leme_config_reject(
                     config, entry, binding->repeat ? 1 : 0,
                     "%s only works on a %s binding without a direction",
-                    spec->name, zoom ? "pinch" : "swipe")
+                    spec->name, zoom ? "pinch" : "swipe or button")
               : leme_config_reject(
                     config, entry, -1,
                     "%s needs %s; other commands need a direction", entry->name,
@@ -619,6 +704,30 @@ bool leme_config_parse_bind_block(struct leme_config *config,
 
       leme_command_finish(&binding->command);
       if (!kept) {
+        free(binding_directives);
+        return false;
+      }
+      continue;
+    }
+    for (previous = 0; previous < group->binding_count; previous++) {
+      if (leme_config_button_grabs(&group->bindings[previous], binding) ||
+          leme_config_button_grabs(binding, &group->bindings[previous])) {
+        break;
+      }
+    }
+    if ((gesture_command && swipe_drag) || previous < group->binding_count) {
+      const struct leme_reject_extra extra = {
+          .help = "gesture_move and gesture_resize start on press, so the "
+                  "button can't also be dragged in a direction or held",
+          .secondary = previous < group->binding_count
+                           ? binding_directives[previous]
+                           : NULL,
+          .secondary_label = "other use of the button",
+      };
+      leme_command_finish(&binding->command);
+      if (!leme_config_reject_detailed(config, entry, -1, &extra,
+                                       "%s can't share its button",
+                                       entry->name)) {
         free(binding_directives);
         return false;
       }
@@ -782,6 +891,8 @@ static bool leme_config_materialize_mode(struct leme_config *config,
     mode->bindings[index].source = source->source;
     mode->bindings[index].switch_kind = source->switch_kind;
     mode->bindings[index].switch_on = source->switch_on;
+    mode->bindings[index].button = source->button;
+    mode->bindings[index].held = source->held;
     mode->bindings[index].lineno = source->lineno;
     mode->bindings[index].repeat = source->repeat;
     if (!leme_config_copy_command(&mode->bindings[index].command,

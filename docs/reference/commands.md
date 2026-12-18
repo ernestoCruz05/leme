@@ -67,7 +67,8 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 
 These only work on a [gesture binding](../configuration/keybindings.md#gestures)
 without a direction, such as `SUPER+swipe:4 gesture_move` or
-`pinch:4 gesture_zoom`.
+`pinch:4 gesture_zoom`. The first two also work on a
+[mouse button](../configuration/keybindings.md#mouse-buttons).
 
 | Command | Effect |
 | --- | --- |

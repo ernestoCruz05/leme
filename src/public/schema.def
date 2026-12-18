@@ -67,7 +67,8 @@ PUBLIC_ENUM(POINTER_BUTTON, "left", "right", "middle", "side", "extra",
             "forward", "back", "task")
 PUBLIC_ENUM(TAP_BUTTON_MAP, "lrm", "lmr")
 PUBLIC_ENUM(DRAG_LOCK, "none", "timeout", "sticky")
-PUBLIC_ENUM(GESTURE_KIND, "swipe", "pinch", "hold", "edge", "scroll", "screen")
+PUBLIC_ENUM(GESTURE_KIND, "swipe", "pinch", "hold", "edge", "scroll", "screen",
+            "button", "drag")
 PUBLIC_ENUM(GESTURE_SOURCE, "pad", "touch")
 PUBLIC_ENUM(GESTURE_DIRECTION, "up", "down", "left", "right", "in", "out",
             "begin")

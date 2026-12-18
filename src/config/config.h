@@ -307,6 +307,7 @@ struct leme_workspace_switch_gesture_settings {
   double deceleration;
   uint32_t velocity_window_ms;
   bool occupied;
+  uint32_t button;
 };
 
 #define LEME_EDGE_SIZE_MIN 2.0

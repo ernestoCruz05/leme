@@ -23,6 +23,7 @@ gestures {
 | --- | --- | --- | --- |
 | `mode` | `single`, `scrub`, `free` | `single` | how far one swipe can go, see below |
 | `fingers` | `0`, or `3` and up | `3` | fingers for the swipe, `0` turns it off |
+| `button` | a [mouse button](keybindings.md#mouse-buttons) other than `left` | none | button that switches tags when you hold it and move sideways |
 | `distance` | above `0` | `300` | swipe distance for one tag, in touchpad units |
 | `threshold` | above `0`, below `1` | `0.5` | how far into the next tag a release must be to land there |
 | `deceleration` | above `0`, below `1` | `0.997` | how much a flick coasts after release |

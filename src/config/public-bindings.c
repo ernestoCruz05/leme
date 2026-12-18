@@ -99,6 +99,7 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
       [LEME_BINDING_SWIPE] = "swipe",   [LEME_BINDING_PINCH] = "pinch",
       [LEME_BINDING_HOLD] = "hold",     [LEME_BINDING_EDGE] = "edge",
       [LEME_BINDING_SCROLL] = "scroll", [LEME_BINDING_SCREEN] = "screen",
+      [LEME_BINDING_BUTTON] = "button",
   };
   static const char *const sources[] = {
       [LEME_SOURCE_PAD] = "pad",
@@ -125,6 +126,8 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
       return leme_public_fail(b, LEME_PUBLIC_INVALID);
   }
   const bool lever = binding->trigger == LEME_BINDING_SWITCH;
+  const bool drag = binding->trigger == LEME_BINDING_BUTTON &&
+                    binding->direction != LEME_GESTURE_NONE;
   const bool flat =
       binding->edge == LEME_EDGE_TOP || binding->edge == LEME_EDGE_BOTTOM;
   const enum leme_edge_side half =
@@ -149,9 +152,10 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
   if (key || lever) {
     if (leme_public_null(b, &gesture) != LEME_PUBLIC_OK)
       return leme_public_builder_status(b);
-  } else if (leme_public_object(b, 6, &gesture) != LEME_PUBLIC_OK ||
+  } else if (leme_public_object(b, 8, &gesture) != LEME_PUBLIC_OK ||
              leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("kind"),
-                                  kinds[binding->trigger]) != LEME_PUBLIC_OK ||
+                                  drag ? "drag" : kinds[binding->trigger]) !=
+                 LEME_PUBLIC_OK ||
              leme_public_put_int(b, gesture, LEME_PUBLIC_TEXT("fingers"),
                                  binding->fingers) != LEME_PUBLIC_OK ||
              leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("direction"),
@@ -164,7 +168,11 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
                                       ? NULL
                                       : edges[half]) != LEME_PUBLIC_OK ||
              leme_public_put_cstr(b, gesture, LEME_PUBLIC_TEXT("source"),
-                                  sources[binding->source]) != LEME_PUBLIC_OK) {
+                                  sources[binding->source]) != LEME_PUBLIC_OK ||
+             leme_config_public_button(b, gesture, LEME_PUBLIC_TEXT("button"),
+                                       binding->button) != LEME_PUBLIC_OK ||
+             leme_config_public_button(b, gesture, LEME_PUBLIC_TEXT("held"),
+                                       binding->held) != LEME_PUBLIC_OK) {
     return leme_public_builder_status(b);
   }
   if (leme_public_object(b, 6, &record) != LEME_PUBLIC_OK ||
