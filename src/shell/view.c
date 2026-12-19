@@ -944,7 +944,12 @@ void leme_view_unmap(struct leme_view *view) {
   }
   leme_tags_remove_view(view);
   leme_render_view_destroy(view);
-  leme_view_refresh_tag_focus(server);
+  if (view->unmanaged && server->focused_view != NULL) {
+    leme_input_pointer_rebase(server);
+    leme_view_focus_ex(server->focused_view, false);
+  } else {
+    leme_view_refresh_tag_focus(server);
+  }
   leme_public_server_invalidate(server);
   leme_publication_invalidate(server);
 }
@@ -1030,8 +1035,14 @@ void leme_view_focus_unmanaged_xwayland(struct leme_view *view) {
   if (view != NULL && view->mapped && view->unmanaged &&
       view->kind == LEME_VIEW_XWAYLAND &&
       leme_ownership_kind(view) == LEME_VIEW_OWNER_NONE &&
-      leme_ownership_effective_output(view) != NULL) {
-    leme_view_focus_eligible(view, true);
+      leme_ownership_effective_output(view) != NULL &&
+      !leme_session_locked(view->server) &&
+      !leme_layer_keyboard_is_exclusive(view->server)) {
+    leme_layer_release_for_view(view->server);
+    leme_desk_owner_cancel(view->server);
+    leme_render_view_focus(view);
+    leme_input_keyboard_enter(view->server, leme_view_surface(view));
+    leme_input_protocols_update_keyboard_focus(view->server);
   }
 }
 

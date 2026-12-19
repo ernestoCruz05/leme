@@ -78,6 +78,19 @@ static void leme_xwayland_handle_ready(struct wl_listener *listener,
 
   (void)data;
   xwayland->is_ready = true;
+  xcb_connection_t *connection =
+      wlr_xwayland_get_xwm_connection(xwayland->wlr_xwayland);
+  const xcb_window_t root =
+      xcb_setup_roots_iterator(xcb_get_setup(connection)).data->root;
+  xcb_get_window_attributes_reply_t *attributes =
+      xcb_get_window_attributes_reply(
+          connection, xcb_get_window_attributes(connection, root), NULL);
+  if (attributes != NULL) {
+    const uint32_t events =
+        attributes->your_event_mask | XCB_EVENT_MASK_FOCUS_CHANGE;
+    xcb_change_window_attributes(connection, root, XCB_CW_EVENT_MASK, &events);
+    free(attributes);
+  }
   leme_xwayland_update_workarea(xwayland->server);
   wlr_log(WLR_INFO, "leme: XWayland ready on %s",
           xwayland->wlr_xwayland->display_name);

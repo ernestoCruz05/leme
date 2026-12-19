@@ -48,6 +48,7 @@ wayland_server_dep = dependency('wayland-server', version: '>=1.22')
 xkbcommon_dep = dependency('xkbcommon', version: '>=1.5')
 libinput_dep = dependency('libinput')
 pixman_dep = dependency('pixman-1')
+xcb_dep = dependency('xcb')
 libdrm_dep = dependency('libdrm')
 libudev_dep = dependency('libudev')
 wayland_scanner = find_program('wayland-scanner')
@@ -238,6 +239,7 @@ leme_dependencies = [
   xkbcommon_dep,
   libinput_dep,
   pixman_dep,
+  xcb_dep,
   libdrm_dep,
   libudev_dep,
   leme_public_math_dep,
