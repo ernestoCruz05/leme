@@ -24,6 +24,31 @@
 #include <wlr/types/wlr_single_pixel_buffer_v1.h>
 #include <wlr/util/log.h>
 
+static bool leme_graphics_is_gles2(struct wlr_renderer *renderer) {
+#if WLR_HAS_GLES2_RENDERER
+  return wlr_renderer_is_gles2(renderer);
+#else
+  (void)renderer;
+  return false;
+#endif
+}
+
+static bool leme_graphics_is_vulkan(struct wlr_renderer *renderer) {
+#if WLR_HAS_VULKAN_RENDERER
+  return wlr_renderer_is_vk(renderer);
+#else
+  (void)renderer;
+  return false;
+#endif
+}
+
+const char *leme_graphics_renderer_name(struct wlr_renderer *renderer) {
+  if (leme_graphics_is_vulkan(renderer)) {
+    return "vulkan";
+  }
+  return leme_graphics_is_gles2(renderer) ? "gles2" : "pixman";
+}
+
 static bool leme_graphics_init_color_manager(struct leme_server *server) {
   const enum wp_color_manager_v1_render_intent intents[] = {
       WP_COLOR_MANAGER_V1_RENDER_INTENT_PERCEPTUAL,
@@ -155,26 +180,6 @@ void leme_graphics_finish(struct leme_server *server) {
   server->content_type_manager = NULL;
   server->color_manager = NULL;
 }
-
-#ifdef LEME_HAVE_EFFECTS
-static bool leme_graphics_is_gles2(struct wlr_renderer *renderer) {
-#if WLR_HAS_GLES2_RENDERER
-  return wlr_renderer_is_gles2(renderer);
-#else
-  (void)renderer;
-  return false;
-#endif
-}
-
-static bool leme_graphics_is_vulkan(struct wlr_renderer *renderer) {
-#if WLR_HAS_VULKAN_RENDERER
-  return wlr_renderer_is_vk(renderer);
-#else
-  (void)renderer;
-  return false;
-#endif
-}
-#endif
 
 bool leme_graphics_effects_supported(const struct leme_server *server) {
 #ifdef LEME_HAVE_EFFECTS

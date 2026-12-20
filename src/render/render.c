@@ -261,7 +261,7 @@ void leme_render_output_frame(struct leme_output *output) {
   bool request_tearing;
   bool committed;
 
-  if (output->scene_output == NULL) {
+  if (output->scene_output == NULL || output->server->renderer_recovering) {
     return;
   }
   leme_capture_sync(output->server);

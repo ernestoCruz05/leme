@@ -1,6 +1,6 @@
 # Leme roadmap
 
-Last updated: 2026-12-05
+Last updated: 2026-12-20
 
 Leme is early alpha. This page lists what works and what is planned. Setup and
 configuration are in the [documentation](docs/README.md), and missing features
@@ -17,14 +17,16 @@ in [limitations](docs/reference/limitations.md).
   outputs.
 - Look: gaps, borders, opacity and optional
   [animations](docs/configuration/animation.md). Builds with `-Deffects=true`
-  add rounded corners and blur on the GLES2 and pixman renderers.
+  add rounded corners, blur, [zoom](docs/configuration/outputs.md#zoom) and
+  GLSL [shaders](docs/configuration/shaders.md) on windows, borders and outputs.
 - Outputs: persistent placement, hotplug, windows that return to their monitor,
   power control, outputs turned off from the config or a binding, adaptive
-  sync, night light, automatic rotation from the accelerometer and temporary
-  changes from output managers. See
+  sync, [HDR](docs/configuration/outputs.md#hdr), night light, automatic
+  rotation from the accelerometer and temporary changes from output managers. See
   [multi-monitor](docs/guides/multi-monitor.md).
 - Input: keyboard layouts, binding modes, touchpad and mouse options, touchpad
   swipes between tags, [gesture bindings](docs/configuration/keybindings.md#gestures),
+  [mouse button bindings](docs/configuration/keybindings.md#mouse-buttons),
   touchpad edges, lid and tablet switch bindings, pinch and hold gestures in
   apps, [touchscreens](docs/configuration/touch.md) with the same gestures
   and screen edge swipes, relative pointer, pointer constraints, shortcut
@@ -45,21 +47,19 @@ in [limitations](docs/reference/limitations.md).
 
 ## Next
 
+- A live miniature of a window in a corner of the screen.
 - Animations for bars, launchers and notifications.
 - Moving and swapping tags between monitors.
-- Terminal swallowing.
 - An overview of all windows.
 
 ## Planned
 
-- Drop shadows.
 - Styluses, drawing tablets and pads.
-- Custom shaders: shaders compiled to SPIR-V, applied to windows or outputs on
-  both the GLES2 and Vulkan renderers.
+- Terminal swallowing.
 - Supervision recipes for services started without systemd or from `exec`.
 
 ## Not planned for now
 
-- Color management and HDR.
+- ICC profiles.
 - DRM leasing.
 - Session restore across restarts.

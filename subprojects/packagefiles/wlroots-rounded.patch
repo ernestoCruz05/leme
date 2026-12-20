@@ -3549,7 +3549,7 @@ index 503e37c0..60c65f27 100644
  		renderer->dummy3d_image_transitioned = true;
  		vulkan_change_layout(cb->vk, renderer->dummy3d_image,
 diff --git a/render/vulkan/renderer.c b/render/vulkan/renderer.c
-index da17a470..1dc08d5b 100644
+index da17a470..a8ade062 100644
 --- a/render/vulkan/renderer.c
 +++ b/render/vulkan/renderer.c
 @@ -26,6 +26,9 @@
@@ -3890,7 +3890,15 @@ index da17a470..1dc08d5b 100644
  	VkResult res = vkDeviceWaitIdle(renderer->dev->dev);
  	if (res != VK_SUCCESS) {
  		wlr_vk_error("vkDeviceWaitIdle", res);
-@@ -1176,11 +1388,18 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+@@ -1146,6 +1358,7 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+ 
+ 	struct wlr_vk_texture *tex, *tex_tmp;
+ 	wl_list_for_each_safe(tex, tex_tmp, &renderer->textures, link) {
++		tex->last_used_cb = NULL;
+ 		vulkan_texture_destroy(tex);
+ 	}
+ 
+@@ -1176,11 +1389,18 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
  		vkDestroyDescriptorPool(dev->dev, pool->pool, NULL);
  		free(pool);
  	}
@@ -3909,7 +3917,7 @@ index da17a470..1dc08d5b 100644
  
  	struct wlr_vk_pipeline_layout *pipeline_layout, *pipeline_layout_tmp;
  	wl_list_for_each_safe(pipeline_layout, pipeline_layout_tmp,
-@@ -1200,6 +1419,7 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
+@@ -1200,6 +1420,7 @@ static void vulkan_destroy(struct wlr_renderer *wlr_renderer) {
  	vkDestroyPipelineLayout(dev->dev, renderer->output_pipe_layout, NULL);
  	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_srgb_layout, NULL);
  	vkDestroyDescriptorSetLayout(dev->dev, renderer->output_ds_lut3d_layout, NULL);
@@ -3917,7 +3925,7 @@ index da17a470..1dc08d5b 100644
  	vkDestroyCommandPool(dev->dev, renderer->command_pool, NULL);
  	vkDestroySampler(dev->dev, renderer->output_sampler_lut3d, NULL);
  
-@@ -1492,12 +1712,20 @@ static const struct wlr_renderer_impl renderer_impl = {
+@@ -1492,12 +1713,20 @@ static const struct wlr_renderer_impl renderer_impl = {
  	.get_drm_fd = vulkan_get_drm_fd,
  	.texture_from_buffer = vulkan_texture_from_buffer,
  	.begin_buffer_pass = vulkan_begin_buffer_pass,
@@ -3939,7 +3947,7 @@ index da17a470..1dc08d5b 100644
  		VkPipelineLayout *out_pipe_layout) {
  	VkResult res;
  	VkDevice dev = renderer->dev->dev;
-@@ -1529,15 +1757,21 @@ static bool init_tex_layouts(struct wlr_vk_renderer *renderer,
+@@ -1529,15 +1758,21 @@ static bool init_tex_layouts(struct wlr_vk_renderer *renderer,
  		},
  		{
  			.offset = pc_ranges[0].size,
@@ -3964,7 +3972,7 @@ index da17a470..1dc08d5b 100644
  		.pushConstantRangeCount = sizeof(pc_ranges) / sizeof(pc_ranges[0]),
  		.pPushConstantRanges = pc_ranges,
  	};
-@@ -1657,7 +1891,7 @@ static bool pipeline_layout_key_equals(
+@@ -1657,7 +1892,7 @@ static bool pipeline_layout_key_equals(
  	assert(!a->ycbcr.format || vulkan_format_is_ycbcr(a->ycbcr.format));
  	assert(!b->ycbcr.format || vulkan_format_is_ycbcr(b->ycbcr.format));
  
@@ -3973,7 +3981,7 @@ index da17a470..1dc08d5b 100644
  		return false;
  	}
  
-@@ -1684,11 +1918,25 @@ static bool pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
+@@ -1684,11 +1919,25 @@ static bool pipeline_key_equals(const struct wlr_vk_pipeline_key *a,
  		return false;
  	}
  
@@ -4000,7 +4008,7 @@ index da17a470..1dc08d5b 100644
  	return true;
  }
  
-@@ -1724,19 +1972,58 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1724,19 +1973,58 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  	VkResult res;
  	VkDevice dev = renderer->dev->dev;
  
@@ -4067,7 +4075,7 @@ index da17a470..1dc08d5b 100644
  	};
  
  	VkPipelineShaderStageCreateInfo stages[2];
-@@ -1754,6 +2041,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1754,6 +2042,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  			.stage = VK_SHADER_STAGE_FRAGMENT_BIT,
  			.module = renderer->quad_frag_module,
  			.pName = "main",
@@ -4075,7 +4083,7 @@ index da17a470..1dc08d5b 100644
  		};
  		break;
  	case WLR_VK_SHADER_SOURCE_TEXTURE:
-@@ -1765,6 +2053,40 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1765,6 +2054,40 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  			.pSpecializationInfo = &specialization,
  		};
  		break;
@@ -4116,7 +4124,7 @@ index da17a470..1dc08d5b 100644
  	}
  
  	VkPipelineInputAssemblyStateCreateInfo assembly = {
-@@ -1831,7 +2153,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
+@@ -1831,7 +2154,7 @@ struct wlr_vk_pipeline *setup_get_or_create_pipeline(
  		.sType = VK_STRUCTURE_TYPE_GRAPHICS_PIPELINE_CREATE_INFO,
  		.layout = pipeline_layout->vk,
  		.renderPass = setup->render_pass,
@@ -4125,7 +4133,7 @@ index da17a470..1dc08d5b 100644
  		.stageCount = sizeof(stages) / sizeof(stages[0]),
  		.pStages = stages,
  
-@@ -2074,7 +2396,8 @@ struct wlr_vk_pipeline_layout *get_or_create_pipeline_layout(
+@@ -2074,7 +2397,8 @@ struct wlr_vk_pipeline_layout *get_or_create_pipeline_layout(
  		return NULL;
  	}
  
@@ -4135,7 +4143,7 @@ index da17a470..1dc08d5b 100644
  		free(pipeline_layout);
  		return NULL;
  	}
-@@ -2194,6 +2517,23 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
+@@ -2194,6 +2518,23 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
  		return false;
  	}
  
@@ -4159,7 +4167,7 @@ index da17a470..1dc08d5b 100644
  	if (!init_dummy_images(renderer)) {
  		return false;
  	}
-@@ -2244,6 +2584,28 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
+@@ -2244,6 +2585,28 @@ static bool init_static_render_data(struct wlr_vk_renderer *renderer) {
  		return false;
  	}
  
@@ -4188,7 +4196,7 @@ index da17a470..1dc08d5b 100644
  	return true;
  }
  
-@@ -2352,7 +2714,6 @@ static struct wlr_vk_render_format_setup *find_or_create_render_setup(
+@@ -2352,7 +2715,6 @@ static struct wlr_vk_render_format_setup *find_or_create_render_setup(
  				.dstSubpass = 1,
  				.dstStageMask = VK_PIPELINE_STAGE_FRAGMENT_SHADER_BIT,
  				.dstAccessMask = VK_ACCESS_SHADER_READ_BIT,
@@ -4196,7 +4204,7 @@ index da17a470..1dc08d5b 100644
  			},
  			{
  				.srcSubpass = 1,
-@@ -2540,6 +2901,8 @@ struct wlr_renderer *vulkan_renderer_create_for_device(struct wlr_vk_device *dev
+@@ -2540,6 +2902,8 @@ struct wlr_renderer *vulkan_renderer_create_for_device(struct wlr_vk_device *dev
  	wl_list_init(&renderer->render_buffers);
  	wl_list_init(&renderer->color_transforms);
  	wl_list_init(&renderer->pipeline_layouts);
@@ -4205,7 +4213,7 @@ index da17a470..1dc08d5b 100644
  
  	renderer->wlr_renderer.color_encodings =
  		WLR_COLOR_ENCODING_BT601 |
-@@ -2626,6 +2989,43 @@ error:
+@@ -2626,6 +2990,43 @@ error:
  	return NULL;
  }
  

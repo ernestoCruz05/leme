@@ -16,6 +16,8 @@
 - [Shaders](../configuration/shaders.md) need a build with `-Deffects=true`
   and do nothing on the pixman renderer. A window shader sees one surface at a
   time.
+- After a GPU reset, a window stays blank until it draws again. Monitors on a
+  second GPU do not recover.
 - Multi-monitor support still needs testing on more hardware.
 - A disabled output stays off when the last other monitor is unplugged.
 - [Automatic rotation](../configuration/outputs.md#automatic-rotation) uses one

@@ -205,7 +205,7 @@ if [[ -z $here ]] && ! command -v git >/dev/null; then missing+=(git); fi
 command -v wayland-scanner >/dev/null || missing+=(wayland-scanner)
 need_pkg wayland-server 1.22
 need_pkg xkbcommon 1.5
-for pkg in libinput pixman-1 libdrm libudev gio-2.0 cairo pangocairo; do
+for pkg in libinput pixman-1 libdrm libudev xcb gio-2.0 cairo pangocairo; do
   need_pkg "$pkg"
 done
 need_pkg librsvg-2.0 2.46

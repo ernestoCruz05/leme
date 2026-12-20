@@ -5,7 +5,7 @@
 - wlroots 0.20.x (`wlroots-0.20`)
 - Wayland server 1.22 or newer, and `wayland-scanner`
 - xkbcommon 1.5 or newer
-- libinput, libdrm, libudev, Pixman
+- libinput, libdrm, libudev, libxcb, Pixman
 - librsvg 2.46 or newer, Cairo, Pango, GLib with GIO
 - a C17 compiler, Meson, Ninja, pkg-config
 

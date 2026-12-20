@@ -25,6 +25,9 @@
 #include "protocols/output_power.h"
 #include "protocols/security.h"
 #include "render/render.h"
+#ifdef LEME_HAVE_EFFECTS
+#include "render/shader.h"
+#endif
 #include "render/timing.h"
 #include "protocols/session.h"
 #include "core/session_environment.h"
@@ -44,11 +47,14 @@
 #include <wayland-server-protocol.h>
 #include <wlr/backend/session.h>
 #include <wlr/types/wlr_compositor.h>
+#include <wlr/types/wlr_cursor.h>
 #include <wlr/types/wlr_fractional_scale_v1.h>
 #include <wlr/types/wlr_pointer_gestures_v1.h>
 #include <wlr/types/wlr_subcompositor.h>
 #include <wlr/types/wlr_viewporter.h>
 #include <wlr/util/log.h>
+
+#define LEME_SERVER_RENDERER_RETRY_MS 1000
 
 static void leme_server_handle_session_active(struct wl_listener *listener,
                                               void *data) {
@@ -184,6 +190,90 @@ leme_server_create_renderer(struct leme_server *server) {
   return wlr_renderer_autocreate(server->backend);
 }
 
+static void leme_server_handle_renderer_lost(struct wl_listener *listener,
+                                             void *data) {
+  struct leme_server *server = wl_container_of(listener, server, renderer_lost);
+
+  (void)data;
+  if (server->renderer_recovering) {
+    return;
+  }
+  wlr_log(WLR_ERROR, "%s", "leme: the GPU was reset; starting a new renderer");
+  server->renderer_recovering = true;
+  (void)wl_event_source_timer_update(server->renderer_recovery,
+                                     LEME_SERVER_RENDERER_RETRY_MS);
+}
+
+#ifdef LEME_HAVE_EFFECTS
+static void leme_server_set_shaders(struct leme_server *server,
+                                    struct leme_render_shaders *shaders) {
+  leme_render_shaders_destroy(server->shaders);
+  server->shaders = shaders;
+  leme_render_shader_apply_outputs(server);
+  leme_render_refresh_views(server);
+}
+#endif
+
+static int leme_server_handle_renderer_recovery(void *data) {
+  struct leme_server *server = data;
+  struct wlr_renderer *lost_renderer = server->renderer;
+  struct wlr_allocator *lost_allocator = server->allocator;
+  struct wlr_renderer *renderer = leme_server_create_named_renderer(
+      server, leme_graphics_renderer_name(lost_renderer));
+  struct wlr_allocator *allocator =
+      renderer == NULL ? NULL
+                       : wlr_allocator_autocreate(server->backend, renderer);
+  struct leme_output *output;
+
+  if (allocator == NULL) {
+    wlr_log(WLR_ERROR, "%s",
+            "leme: no renderer after the GPU reset; trying again");
+    if (renderer != NULL) {
+      wlr_renderer_destroy(renderer);
+    }
+    (void)wl_event_source_timer_update(server->renderer_recovery,
+                                       LEME_SERVER_RENDERER_RETRY_MS);
+    return 0;
+  }
+
+  leme_input_workspace_gesture_cancel(server);
+  leme_overview_close(server);
+  leme_animation_manager_finish_all(&server->animations);
+  leme_capture_invalidate_all(server);
+#ifdef LEME_HAVE_EFFECTS
+  leme_server_set_shaders(server, NULL);
+#endif
+
+  server->renderer = renderer;
+  server->allocator = allocator;
+  wl_list_remove(&server->renderer_lost.link);
+  wl_signal_add(&renderer->events.lost, &server->renderer_lost);
+  wlr_compositor_set_renderer(server->compositor, renderer);
+  wl_list_for_each(output, &server->outputs, link) {
+    if (!wlr_output_init_render(output->wlr_output, allocator, renderer)) {
+      wlr_log(WLR_ERROR, "leme: output %s cannot use the new renderer",
+              output->wlr_output->name);
+    }
+  }
+  wlr_allocator_destroy(lost_allocator);
+  wlr_renderer_destroy(lost_renderer);
+
+#ifdef LEME_HAVE_EFFECTS
+  leme_server_set_shaders(server,
+                          leme_render_shaders_create(server, server->config));
+#endif
+  if (!server->cursor_hidden) {
+    leme_desktop_cursor_default(server);
+  }
+  wlr_cursor_attach_output_layout(server->cursor, server->output_layout);
+  server->renderer_recovering = false;
+  wl_list_for_each(output, &server->outputs, link) {
+    wlr_output_schedule_frame(output->wlr_output);
+  }
+  wlr_log(WLR_INFO, "%s", "leme: the renderer is back");
+  return 0;
+}
+
 static bool leme_server_load_config(struct leme_server *server) {
   struct leme_config *defaults = leme_config_defaults();
   struct leme_config *loaded = server->startup_config;
@@ -233,6 +323,7 @@ bool leme_server_init(struct leme_server *server) {
   memset(server, 0, sizeof(*server));
   wl_list_init(&server->new_output.link);
   wl_list_init(&server->session_active.link);
+  wl_list_init(&server->renderer_lost.link);
   wl_list_init(&server->layer_surfaces);
   leme_animation_manager_init(&server->animations);
 
@@ -263,6 +354,15 @@ bool leme_server_init(struct leme_server *server) {
     wlr_log(WLR_ERROR, "%s", "leme: failed to create renderer");
     return false;
   }
+  server->renderer_recovery =
+      wl_event_loop_add_timer(wl_display_get_event_loop(server->display),
+                              leme_server_handle_renderer_recovery, server);
+  if (server->renderer_recovery == NULL) {
+    wlr_log(WLR_ERROR, "%s", "leme: failed to create the recovery timer");
+    return false;
+  }
+  server->renderer_lost.notify = leme_server_handle_renderer_lost;
+  wl_signal_add(&server->renderer->events.lost, &server->renderer_lost);
 
   if (!leme_render_timing_parse(getenv("LEME_RENDER_TIMING"),
                                 &server->render_timing_seconds)) {
@@ -524,7 +624,12 @@ void leme_server_finish(struct leme_server *server) {
     server->allocator = NULL;
   }
 
+  if (server->renderer_recovery != NULL) {
+    wl_event_source_remove(server->renderer_recovery);
+    server->renderer_recovery = NULL;
+  }
   if (server->renderer != NULL) {
+    wl_list_remove(&server->renderer_lost.link);
     wlr_renderer_destroy(server->renderer);
     server->renderer = NULL;
   }

@@ -209,6 +209,9 @@ struct leme_server {
   struct wl_event_source *pointer_rebase_idle;
   struct wl_event_source *binding_repeat_timer;
   struct wl_event_source *staging_idle;
+  struct wl_event_source *renderer_recovery;
+  struct wl_listener renderer_lost;
+  bool renderer_recovering;
   struct wl_event_source *cursor_hide_timer;
   bool cursor_hidden;
   bool cursor_touch;
