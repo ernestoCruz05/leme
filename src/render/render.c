@@ -650,6 +650,44 @@ bool leme_render_at(struct leme_server *server, double lx, double ly,
   return leme_render_at_filtered(server, lx, ly, hit, NULL, NULL);
 }
 
+static bool leme_render_find_surface(const struct leme_server *server,
+                                     struct wlr_scene_node *node,
+                                     const struct wlr_surface *surface, int *lx,
+                                     int *ly) {
+  if (!node->enabled ||
+      (server->scene_drag != NULL && node == &server->scene_drag->node)) {
+    return false;
+  }
+  if (node->type == WLR_SCENE_NODE_BUFFER) {
+    struct wlr_scene_surface *scene_surface =
+        wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+    if (scene_surface != NULL && scene_surface->surface == surface) {
+      return wlr_scene_node_coords(node, lx, ly);
+    }
+    return false;
+  }
+  if (node->type == WLR_SCENE_NODE_TREE) {
+    struct wlr_scene_tree *tree = wlr_scene_tree_from_node(node);
+    struct wlr_scene_node *child;
+    wl_list_for_each_reverse(child, &tree->children, link) {
+      if (leme_render_find_surface(server, child, surface, lx, ly)) {
+        return true;
+      }
+    }
+  }
+  return false;
+}
+
+bool leme_render_surface_coords(const struct leme_server *server,
+                                const struct wlr_surface *surface, int *lx,
+                                int *ly) {
+  if (server->scene == NULL || surface == NULL) {
+    return false;
+  }
+  return leme_render_find_surface(server, &server->scene->tree.node, surface,
+                                  lx, ly);
+}
+
 void leme_render_drop_at(struct leme_server *server,
                          const struct leme_view *source,
                          const struct wlr_scene_node *preview, double lx,

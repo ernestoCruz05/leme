@@ -77,6 +77,19 @@ decoration_code = custom_target(
   output: 'leme-decoration-v1-protocol.c',
   command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
 )
+pointer_warp_xml = files('protocols/pointer-warp-v1.xml')
+pointer_warp_header = custom_target(
+  'pointer-warp-server-header',
+  input: pointer_warp_xml,
+  output: 'pointer-warp-v1-protocol.h',
+  command: [wayland_scanner, 'server-header', '@INPUT@', '@OUTPUT@'],
+)
+pointer_warp_code = custom_target(
+  'pointer-warp-code',
+  input: pointer_warp_xml,
+  output: 'pointer-warp-v1-protocol.c',
+  command: [wayland_scanner, 'private-code', '@INPUT@', '@OUTPUT@'],
+)
 
 leme_public_math_dep = cc.find_library('m', required: true)
 leme_public_core_sources = files(
@@ -207,7 +220,13 @@ leme_sources = files(
   'src/ipc/json.c',
   'src/ipc/ipc.c',
 )
-leme_sources += [output_power_header, decoration_header, decoration_code]
+leme_sources += [
+  output_power_header,
+  decoration_header,
+  decoration_code,
+  pointer_warp_header,
+  pointer_warp_code,
+]
 leme_sources += leme_effects_sources
 leme_sources += leme_public_core_sources
 leme_public_model_sources = files('src/public/schema.c', 'src/public/model.c', 'src/public/model-cache.c', 'src/public/identity.c')

@@ -59,11 +59,25 @@ leme_input_surface_client(struct leme_server *server,
                    server->seat, wl_resource_get_client(surface->resource));
 }
 
+static bool leme_input_pointer_implicit_grab(struct leme_server *server,
+                                             int *sx, int *sy) {
+  struct wlr_surface *focused = server->seat->pointer_state.focused_surface;
+
+  return server->seat->pointer_state.button_count > 0 && focused != NULL &&
+         server->seat->drag == NULL &&
+         !wlr_seat_pointer_has_grab(server->seat) &&
+         !leme_input_pointer_grab_active(server) &&
+         leme_session_surface_allowed(server, focused) &&
+         leme_render_surface_coords(server, focused, sx, sy);
+}
+
 void leme_input_process_motion(struct leme_server *server, uint32_t time_msec,
                                struct leme_render_hit *result,
                                bool allow_view_focus) {
   struct leme_render_hit local;
   struct leme_render_hit *hit = result == NULL ? &local : result;
+  int sx = 0;
+  int sy = 0;
 
   if (server->cursor_hidden) {
     *hit = (struct leme_render_hit){0};
@@ -75,6 +89,18 @@ void leme_input_process_motion(struct leme_server *server, uint32_t time_msec,
   if (leme_desk_owner_handle_motion(server)) {
     *hit = (struct leme_render_hit){0};
     leme_input_pointer_resize_hover(server, hit);
+    return;
+  }
+  if (leme_input_pointer_implicit_grab(server, &sx, &sy)) {
+    *hit = (struct leme_render_hit){
+        .surface = server->seat->pointer_state.focused_surface,
+        .surface_x = server->cursor->x - (double)sx,
+        .surface_y = server->cursor->y - (double)sy,
+    };
+    if (!leme_input_protocols_pointer_locked(server)) {
+      wlr_seat_pointer_notify_motion(server->seat, time_msec, hit->surface_x,
+                                     hit->surface_y);
+    }
     return;
   }
   leme_render_at(server, server->cursor->x, server->cursor->y, hit);
@@ -137,6 +163,7 @@ static void leme_input_pointer_handle_rebase(void *data) {
     return;
   }
   leme_input_process_motion(server, 0, NULL, false);
+  wlr_seat_pointer_notify_frame(server->seat);
 }
 
 void leme_input_pointer_rebase(struct leme_server *server) {
@@ -147,6 +174,12 @@ void leme_input_pointer_rebase(struct leme_server *server) {
   server->pointer_rebase_idle =
       wl_event_loop_add_idle(wl_display_get_event_loop(server->display),
                              leme_input_pointer_handle_rebase, server);
+}
+
+void leme_input_pointer_notify_warp(struct leme_server *server,
+                                    uint32_t time_msec) {
+  leme_input_process_motion(server, time_msec, NULL, false);
+  wlr_seat_pointer_notify_frame(server->seat);
 }
 
 static struct leme_pointer *
@@ -275,6 +308,18 @@ bool leme_input_pointer_button(struct leme_server *server, uint32_t time_msec,
     wlr_seat_pointer_notify_button(server->seat, event->time_msec,
                                    event->button, event->state);
     return false;
+  }
+  int sx = 0;
+  int sy = 0;
+  if (leme_input_pointer_implicit_grab(server, &sx, &sy)) {
+    wlr_seat_pointer_notify_button(server->seat, event->time_msec,
+                                   event->button, event->state);
+    if (event->state == WL_POINTER_BUTTON_STATE_RELEASED &&
+        server->seat->pointer_state.button_count == 0) {
+      wlr_seat_pointer_notify_frame(server->seat);
+      leme_input_process_motion(server, event->time_msec, NULL, true);
+    }
+    return true;
   }
   inhibited = leme_input_protocols_shortcuts_inhibited(server);
   leme_input_process_motion(server, event->time_msec, &hit, true);
@@ -444,7 +489,6 @@ static void leme_input_handle_set_cursor(struct wl_listener *listener,
   struct wlr_seat_pointer_request_set_cursor_event *event = data;
 
   if (!leme_input_pointer_grab_active(server) &&
-      !leme_input_protocols_pointer_locked(server) &&
       leme_session_surface_allowed(
           server, server->seat->pointer_state.focused_surface) &&
       server->seat->pointer_state.focused_client == event->seat_client) {

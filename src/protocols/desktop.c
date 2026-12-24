@@ -376,7 +376,6 @@ static void leme_desktop_handle_cursor_shape(struct wl_listener *listener,
       !wlr_seat_client_validate_event_serial(event->seat_client,
                                              event->serial) ||
       !leme_session_surface_allowed(server, focused) ||
-      leme_input_protocols_pointer_locked(server) ||
       leme_input_pointer_grab_active(server)) {
     return;
   }

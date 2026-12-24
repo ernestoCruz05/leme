@@ -104,6 +104,8 @@ void leme_input_button_pair(uint32_t *held, uint32_t *button);
 bool leme_input_button_held_back(const struct leme_binding *binding,
                                  uint32_t button);
 void leme_input_pointer_rebase(struct leme_server *server);
+void leme_input_pointer_notify_warp(struct leme_server *server,
+                                    uint32_t time_msec);
 bool leme_input_pointer_grab_active(const struct leme_server *server);
 bool leme_input_pointer_grabbing(const struct leme_server *server,
                                  const struct leme_view *view);

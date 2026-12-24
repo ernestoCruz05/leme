@@ -198,6 +198,9 @@ void leme_render_drop_at(struct leme_server *server,
                          double ly, struct leme_render_hit *hit);
 bool leme_render_at(struct leme_server *server, double lx, double ly,
                     struct leme_render_hit *hit);
+bool leme_render_surface_coords(const struct leme_server *server,
+                                const struct wlr_surface *surface, int *lx,
+                                int *ly);
 bool leme_render_surface_visible(struct leme_server *server,
                                  struct wlr_surface *surface);
 bool leme_render_session_create(struct leme_session *session);
