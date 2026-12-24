@@ -663,6 +663,18 @@ bool leme_scratchpad_toggle_named(struct leme_server *server, const char *name,
   return true;
 }
 
+void leme_scratchpad_reveal(struct leme_view *view,
+                            struct leme_output *output) {
+  struct leme_server *server = view->server;
+
+  leme_scratchpad_show(
+      &server->scratchpads, view, output,
+      view->scratchpad_name == NULL
+          ? NULL
+          : leme_config_scratchpad(server->config, view->scratchpad_name));
+  leme_publication_invalidate(server);
+}
+
 bool leme_scratchpad_toggle_unnamed(struct leme_server *server,
                                     struct leme_output *output) {
   struct leme_scratchpad_manager *manager;

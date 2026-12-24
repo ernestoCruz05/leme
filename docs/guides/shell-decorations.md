@@ -20,6 +20,10 @@ A window group on a desktop tag is offered as a window of its own, with the
 `group` state. Its decorations frame the whole group and its requests act on
 the group. Its members report `grouped` and their decorations stay hidden.
 
+A [mini](../configuration/mini.md) is offered to version 2 managers with the
+`mini` state and its `position` on an output, and `close` turns it off without
+closing the app.
+
 ## Decorations
 
 `get_decoration` makes a surface a decoration above or below a window.
@@ -38,9 +42,10 @@ frame.
 | `maximized` | 4 | maximized |
 | `fullscreen` | 8 | fullscreen |
 | `desktop` | 16 | on a desktop tag |
+| `mini` | 32 | a mini, since version 2 |
 
-The default is `23`, everything but fullscreen. `20` decorates only desktop
-tags and their maximized windows.
+The default is `23`, everything but fullscreen and minis. `20` decorates only
+desktop tags and their maximized windows.
 
 For titlebar buttons, the window object takes `move`, `resize`,
 `show_window_menu`, `close`, `set_maximized`, `unset_maximized` and

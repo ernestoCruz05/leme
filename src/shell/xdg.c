@@ -7,6 +7,7 @@
 
 #include "core/server.h"
 #include "input/input.h"
+#include "mini/mini.h"
 #include "output/output.h"
 #include "render/render.h"
 #include "shell/policy.h"
@@ -466,7 +467,7 @@ static void leme_view_handle_new_toplevel(struct wl_listener *listener,
   leme_desktop_sync_view_decoration(view);
 }
 
-static bool leme_view_on_screen(const struct leme_view *view) {
+bool leme_view_on_screen(const struct leme_view *view) {
   struct leme_output *output;
   struct wlr_box area;
   int x = 0;
@@ -517,7 +518,7 @@ void leme_view_sync_suspended(struct leme_server *server) {
         !view->mapped) {
       continue;
     }
-    suspended = !leme_view_on_screen(view);
+    suspended = !leme_view_on_screen(view) && !leme_mini_shows(view);
     if (view->xdg_toplevel->scheduled.suspended != suspended) {
       wlr_xdg_toplevel_set_suspended(view->xdg_toplevel, suspended);
     }

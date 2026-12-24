@@ -542,8 +542,9 @@ leme_config_public_scalars(struct leme_public_builder *b,
   struct leme_public_value *settings = NULL, *style = NULL, *tags = NULL,
                            *policy = NULL;
   struct leme_public_value *cursor = NULL, *pointer = NULL, *gestures = NULL,
-                           *publication = NULL, *errors = NULL, *desktop = NULL;
-  if (leme_public_object(b, 9, &settings) != LEME_PUBLIC_OK ||
+                           *publication = NULL, *errors = NULL, *desktop = NULL,
+                           *mini = NULL;
+  if (leme_public_object(b, 10, &settings) != LEME_PUBLIC_OK ||
       leme_public_object(b, 2, &desktop) != LEME_PUBLIC_OK ||
       leme_public_put_bool(b, desktop, LEME_PUBLIC_TEXT("minimized_strip"),
                            config->desktop_minimized_strip) != LEME_PUBLIC_OK ||
@@ -566,6 +567,16 @@ leme_config_public_scalars(struct leme_public_builder *b,
                           config->cursor.hide_after) != LEME_PUBLIC_OK ||
       leme_public_put_bool(b, cursor, LEME_PUBLIC_TEXT("hide_when_typing"),
                            config->cursor.hide_when_typing) != LEME_PUBLIC_OK ||
+      leme_public_object(b, 4, &mini) != LEME_PUBLIC_OK ||
+      leme_public_put_int(b, mini, LEME_PUBLIC_TEXT("size"),
+                          config->mini.size) != LEME_PUBLIC_OK ||
+      put_enum(b, mini, LEME_PUBLIC_TEXT("corner"),
+               leme_choice_mini_corner[config->mini.corner]) !=
+          LEME_PUBLIC_OK ||
+      leme_public_put_int(b, mini, LEME_PUBLIC_TEXT("margin"),
+                          config->mini.margin) != LEME_PUBLIC_OK ||
+      leme_public_put_int(b, mini, LEME_PUBLIC_TEXT("fps"), config->mini.fps) !=
+          LEME_PUBLIC_OK ||
       leme_public_object(b, 1, &publication) != LEME_PUBLIC_OK ||
       put_enum(b, publication, LEME_PUBLIC_TEXT("activation"),
                leme_choice_activation[config->publication.activation]) !=
@@ -585,6 +596,8 @@ leme_config_public_scalars(struct leme_public_builder *b,
       leme_public_object_set(b, settings, LEME_PUBLIC_TEXT("output_policy"),
                              policy) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, settings, LEME_PUBLIC_TEXT("cursor"), cursor) !=
+          LEME_PUBLIC_OK ||
+      leme_public_object_set(b, settings, LEME_PUBLIC_TEXT("mini"), mini) !=
           LEME_PUBLIC_OK ||
       leme_public_object_set(b, settings, LEME_PUBLIC_TEXT("pointer"),
                              pointer) != LEME_PUBLIC_OK ||

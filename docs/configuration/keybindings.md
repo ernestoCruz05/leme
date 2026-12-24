@@ -27,6 +27,21 @@ their unshifted symbol, so it is `SUPER+SHIFT+1`, not `SUPER+exclam`.
 `repeat` before the command fires it again while the key is held, at the
 [keyboard](keyboard.md) repeat rate.
 
+`title` before the command, and before `repeat`, names the binding for shells
+that list your binds:
+
+```scfg
+binds "common" {
+    SUPER+d title "launcher" spawn vigiactl launcher-toggle
+    SUPER+l title "grow right" repeat resize right 32
+}
+```
+
+The title is the `title` member of each binding in
+`(get (get (config) "effective") "modes")`, and null when there is none. That
+value hides the arguments of `spawn`, so a title is the only way a shell can
+say what a `spawn` binding does.
+
 `grid_*` commands only take the key while the desktop file grid has focus, so
 plain keys like `Delete` or `F2` can be bound to them.
 

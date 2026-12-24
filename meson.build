@@ -159,6 +159,7 @@ leme_sources = files(
   'src/input/control.c',
   'src/input/cursor_hide.c',
   'src/overview/overview.c',
+  'src/mini/mini.c',
   'src/output/gpu.c',
   'src/output/output.c',
   'src/output/public.c',

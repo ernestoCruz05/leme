@@ -19,6 +19,7 @@
 #include "render/workspace_transition.h"
 #include "core/server.h"
 #include "input/input.h"
+#include "mini/mini.h"
 #include "protocols/desktop.h"
 #include "protocols/capture.h"
 #include "protocols/publication.h"
@@ -943,6 +944,7 @@ static bool leme_output_reconcile(struct leme_server *server,
     leme_layer_restore_keyboard_focus(server);
   }
   leme_view_arrange_instant(server);
+  leme_mini_sync(server);
   leme_view_sync_suspended(server);
   leme_session_refresh_idle_inhibitors(server);
   return true;
@@ -1917,6 +1919,7 @@ static void leme_output_handle_destroy(struct wl_listener *listener,
     leme_input_gesture_cancel(server);
   }
   leme_scratchpad_handle_output_destroy(server, output);
+  leme_mini_handle_output_destroy(output);
   leme_sticky_handle_output_destroy(server, output, successor);
   leme_render_output_animations_finish(output);
   leme_workspace_release_output(output);

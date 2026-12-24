@@ -58,6 +58,8 @@ PUBLIC_SCHEMA(
                  ALWAYS, NULL, "Cross-output behavior"),
     PUBLIC_FIELD("cursor", CURSOR, false, true, NULL, SENSITIVE, ALWAYS, NULL,
                  "Cursor theme and size"),
+    PUBLIC_FIELD("mini", MINI, false, true, NULL, SENSITIVE, ALWAYS, NULL,
+                 "Mini window size and placement"),
     PUBLIC_FIELD("pointer", POINTER_DEFAULTS, false, true, NULL, SENSITIVE,
                  ALWAYS, NULL,
                  "Requested global pointer defaults and ordered rules"),
@@ -314,6 +316,18 @@ PUBLIC_SCHEMA(
                  "Idle time before the cursor hides; 0 never hides it"),
     PUBLIC_FIELD("hide_when_typing", BOOLEAN, false, true, NULL, SENSITIVE,
                  ALWAYS, "config_writes", "Whether typing hides the cursor"))
+PUBLIC_SCHEMA(
+    MINI, "mini", false,
+    PUBLIC_FIELD("size", MINI_SIZE, false, true, "logical_px", SENSITIVE,
+                 ALWAYS, "config_writes", "Longest side of the picture"),
+    PUBLIC_FIELD("corner", MINI_CORNER, false, true, NULL, SENSITIVE, ALWAYS,
+                 "config_writes", "Corner a new mini window starts in"),
+    PUBLIC_FIELD("margin", MINI_MARGIN, false, true, "logical_px", SENSITIVE,
+                 ALWAYS, "config_writes",
+                 "Distance from the edges of the usable area"),
+    PUBLIC_FIELD("fps", MINI_FPS, false, true, NULL, SENSITIVE, ALWAYS,
+                 "config_writes",
+                 "How often the window may draw while only its mini shows"))
 PUBLIC_SCHEMA(
     POINTER_DEFAULTS, "pointer_defaults", false,
     PUBLIC_FIELD("accel_profile", PROFILE, false, true, NULL, SENSITIVE, ALWAYS,
@@ -596,7 +610,9 @@ PUBLIC_SCHEMA(
         "command", COMMAND, false, true, NULL, SENSITIVE, ALWAYS, NULL,
         "Configured public command; not authorization to invoke it remotely"),
     PUBLIC_FIELD("repeat", BOOLEAN, false, true, NULL, SENSITIVE, ALWAYS, NULL,
-                 "The command repeats while the key is held"))
+                 "The command repeats while the key is held"),
+    PUBLIC_FIELD("title", NONEMPTY, true, true, NULL, SENSITIVE, ALWAYS, NULL,
+                 "Configured title for shells that list binds; null for none"))
 PUBLIC_SCHEMA(
     GESTURE, "gesture", false,
     PUBLIC_FIELD("kind", GESTURE_KIND, false, true, NULL, SENSITIVE, ALWAYS,

@@ -26,6 +26,7 @@ extern const char *const leme_choice_fullscreen_covers[3];
 extern const char *const leme_choice_gesture_mode[3];
 extern const char *const leme_choice_gesture_fire[2];
 extern const char *const leme_choice_layout[LEME_LAYOUT_COUNT];
+extern const char *const leme_choice_mini_corner[LEME_MINI_CORNER_COUNT];
 extern const char *const leme_choice_overview_layout[2];
 extern const char *const leme_choice_overview_strip[2];
 extern const char *const leme_choice_renderer[4];
@@ -39,6 +40,7 @@ extern const char *const leme_pointer_drag_lock_names[3];
 
 extern const struct leme_option_block leme_style_block;
 extern const struct leme_option_block leme_cursor_block;
+extern const struct leme_option_block leme_mini_block;
 extern const struct leme_option_block leme_workspace_switch_block;
 extern const struct leme_option_block leme_edges_block;
 extern const struct leme_option_block leme_gesture_binds_block;

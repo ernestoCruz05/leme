@@ -31,7 +31,7 @@
     window while one of the client's decorations is visible there.
   </description>
 
-  <interface name="leme_decoration_manager_v1" version="1">
+  <interface name="leme_decoration_manager_v1" version="2">
     <description summary="offers windows to decorate">
       Only one manager is active at a time. A manager bound while another is
       active receives unavailable and stays inert. When the active manager is
@@ -61,12 +61,16 @@
         content area; its decorations frame the whole group, and its requests
         act on the group. The window's id, title, app_id, state and size
         events follow, closed by done.
+
+        Since version 2, also sent when a window gets a mini, the small live
+        picture Leme shows while the window is out of sight. It carries the
+        mini state and is closed when the mini is turned off.
       </description>
       <arg name="window" type="new_id" interface="leme_decoration_window_v1"/>
     </event>
   </interface>
 
-  <interface name="leme_decoration_window_v1" version="1">
+  <interface name="leme_decoration_window_v1" version="2">
     <description summary="a window offered for decoration">
       State events come in batches closed by done. After closed, Leme ignores
       requests on this object and its decorations, and the client should
@@ -90,6 +94,8 @@
       <entry name="desktop" value="64" summary="on a desktop tag"/>
       <entry name="group" value="128"
              summary="a window group; its members report grouped"/>
+      <entry name="mini" value="256" since="2"
+             summary="a mini picture of a window, whose id, title and app_id it has"/>
     </enum>
 
     <enum name="layer">
@@ -144,7 +150,9 @@
     </request>
 
     <request name="close">
-      <description summary="ask the window to close"/>
+      <description summary="ask the window to close">
+        On a mini, turns the mini off and leaves the window open.
+      </description>
     </request>
 
     <request name="set_minimized">
@@ -212,9 +220,20 @@
         offers it again if it comes back.
       </description>
     </event>
+
+    <event name="position" since="2">
+      <description summary="where a mini is">
+        The top left corner of the content in logical pixels, relative to the
+        named output. Sent only for a mini, in the same batch as size, and
+        during a drag only once it is dropped.
+      </description>
+      <arg name="output" type="string"/>
+      <arg name="x" type="int"/>
+      <arg name="y" type="int"/>
+    </event>
   </interface>
 
-  <interface name="leme_decoration_v1" version="1">
+  <interface name="leme_decoration_v1" version="2">
     <description summary="a decoration surface">
       Offset, margins, states and border are double-buffered and apply on the
       surface's next commit. A decoration is visible when the window's state
@@ -234,6 +253,7 @@
       <entry name="maximized" value="4"/>
       <entry name="fullscreen" value="8"/>
       <entry name="desktop" value="16" summary="on a desktop tag"/>
+      <entry name="mini" value="32" since="2" summary="a mini"/>
     </enum>
 
     <enum name="border">

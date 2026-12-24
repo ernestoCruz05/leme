@@ -8,6 +8,7 @@
 #include "desktop/menu.h"
 #include "desktop/target.h"
 #include "core/server.h"
+#include "mini/mini.h"
 #include "output/output.h"
 #include "overview/overview.h"
 #include "workspace/tag.h"
@@ -407,6 +408,8 @@ bool leme_command_execute(struct leme_server *server,
     return leme_sticky_toggle(view);
   case LEME_COMMAND_TOGGLE_FULLSCREEN:
     return leme_view_set_fullscreen(view, !view->fullscreen);
+  case LEME_COMMAND_TOGGLE_MINI:
+    return leme_mini_toggle(server, server->focused_view);
   case LEME_COMMAND_RESIZE:
     if (!leme_view_resize(server->focused_view, command->edge,
                           command->amount)) {

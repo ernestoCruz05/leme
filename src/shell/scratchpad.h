@@ -50,6 +50,7 @@ bool leme_view_is_scratchpad(const struct leme_view *view);
 bool leme_view_is_shown_scratchpad(const struct leme_view *view);
 enum leme_scratchpad_map_result
 leme_scratchpad_try_adopt_map(struct leme_view *view);
+void leme_scratchpad_reveal(struct leme_view *view, struct leme_output *output);
 void leme_scratchpad_handle_unmap(struct leme_view *view);
 void leme_scratchpad_handle_identity_change(struct leme_view *view);
 void leme_scratchpad_handle_output_destroy(struct leme_server *server,

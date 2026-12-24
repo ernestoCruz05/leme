@@ -6,6 +6,7 @@
 #include "desktop/menu.h"
 #include "desktop/target.h"
 #include "input/input.h"
+#include "mini/mini.h"
 #include "protocols/desktop.h"
 #include "protocols/session.h"
 #include "public/model.h"
@@ -31,13 +32,14 @@
 #include <wlr/util/edges.h>
 #include <wlr/util/log.h>
 
-#define LEME_DECORATION_VERSION 1
+#define LEME_DECORATION_VERSION 2
 #define LEME_DECORATION_MARGIN_MAX 4096
 #define LEME_DECORATION_STATES_DEFAULT                                         \
   (LEME_DECORATION_V1_STATES_FLOATING | LEME_DECORATION_V1_STATES_TILED |      \
    LEME_DECORATION_V1_STATES_MAXIMIZED | LEME_DECORATION_V1_STATES_DESKTOP)
 #define LEME_DECORATION_STATES_ALL                                             \
-  (LEME_DECORATION_STATES_DEFAULT | LEME_DECORATION_V1_STATES_FULLSCREEN)
+  (LEME_DECORATION_STATES_DEFAULT | LEME_DECORATION_V1_STATES_FULLSCREEN |     \
+   LEME_DECORATION_V1_STATES_MINI)
 
 struct leme_decoration_protocol {
   struct leme_server *server;
@@ -51,6 +53,7 @@ struct leme_decoration_window {
   struct wl_resource *resource;
   struct leme_view *view;
   struct leme_container *container;
+  struct leme_mini *mini;
   struct wl_list link;
   struct wl_list decorations;
   char *title;
@@ -58,6 +61,9 @@ struct leme_decoration_window {
   uint32_t state;
   int width;
   int height;
+  char *output;
+  int x;
+  int y;
   uint32_t serial;
   uint32_t first_serial;
   bool first_sent;
@@ -126,6 +132,9 @@ leme_decoration_window_server(const struct leme_decoration_window *window) {
   if (window->view != NULL) {
     return window->view->server;
   }
+  if (window->mini != NULL) {
+    return window->mini->server;
+  }
   return window->container == NULL ? NULL
                                    : window->container->tag->owner->server;
 }
@@ -146,6 +155,8 @@ static bool leme_decoration_shown(const struct leme_decoration *decoration,
     state = leme_decoration_view_state(window->view, fullscreen);
   } else if (window->container != NULL) {
     state = leme_decoration_container_state(window->container);
+  } else {
+    state = LEME_DECORATION_V1_STATES_MINI;
   }
   return (decoration->current.states & state) != 0;
 }
@@ -349,6 +360,22 @@ leme_decoration_protocol_container_trees(const struct leme_container *container,
                                             trees, capacity);
 }
 
+bool leme_decoration_protocol_mini_replaces_border(
+    const struct leme_mini *mini) {
+  return leme_decoration_window_takes_border(mini->decoration_window, false);
+}
+
+struct leme_gaps
+leme_decoration_protocol_mini_insets(const struct leme_mini *mini) {
+  return leme_decoration_window_insets(mini->decoration_window, false);
+}
+
+void leme_decoration_protocol_mini_arrange(struct leme_mini *mini) {
+  leme_decoration_window_arrange(mini->decoration_window,
+                                 mini->picture.x - mini->frame.x,
+                                 mini->picture.y - mini->frame.y, false);
+}
+
 static bool leme_decoration_gaps_equal(struct leme_gaps a, struct leme_gaps b) {
   return a.top == b.top && a.right == b.right && a.bottom == b.bottom &&
          a.left == b.left;
@@ -469,6 +496,11 @@ leme_decoration_window_update(struct leme_decoration_window *window) {
     leme_decoration_container_update(window);
     return;
   }
+  if (window->mini != NULL) {
+    leme_mini_sync(window->mini->server);
+    leme_decoration_protocol_mini_arrange(window->mini);
+    return;
+  }
   if (view == NULL) {
     return;
   }
@@ -531,6 +563,7 @@ static void leme_decoration_detach(struct leme_decoration *decoration) {
 static void leme_decoration_window_free(struct leme_decoration_window *window) {
   free(window->title);
   free(window->app_id);
+  free(window->output);
   free(window);
 }
 
@@ -543,12 +576,16 @@ static void leme_decoration_window_detach(struct leme_decoration_window *window,
   wl_list_for_each_safe(decoration, next, &window->decorations, link) {
     leme_decoration_detach(decoration);
   }
-  if ((view != NULL || window->container != NULL) && refresh) {
+  if (refresh) {
     leme_decoration_window_update(window);
   }
   if (window->container != NULL) {
     window->container->decoration_window = NULL;
     window->container = NULL;
+  }
+  if (window->mini != NULL) {
+    window->mini->decoration_window = NULL;
+    window->mini = NULL;
   }
   if (view != NULL) {
     view->decoration_window = NULL;
@@ -580,7 +617,8 @@ leme_decoration_window_handle_resource_destroy(struct wl_resource *resource) {
   struct leme_decoration *next;
 
   window->resource = NULL;
-  if (window->view == NULL && window->container == NULL) {
+  if (window->view == NULL && window->container == NULL &&
+      window->mini == NULL) {
     leme_decoration_window_free(window);
     return;
   }
@@ -736,6 +774,7 @@ static void leme_decoration_window_handle_get_decoration(
   struct wlr_scene_tree *parent =
       window->view != NULL        ? window->view->render_tree
       : window->container != NULL ? window->container->render_tree
+      : window->mini != NULL      ? window->mini->tree
                                   : NULL;
   if (parent == NULL) {
     return;
@@ -804,11 +843,16 @@ static void leme_decoration_window_grab(struct wl_resource *resource,
 
   if (window != NULL && leme_decoration_seat_client(window, seat) != NULL) {
     struct wlr_surface *origin = leme_decoration_window_pointer_origin(window);
-    started = window->container != NULL
-                  ? leme_input_pointer_grab_start_container_surface(
-                        window->container, origin, resize, serial, edges)
-                  : leme_input_pointer_grab_start_surface(
-                        window->view, origin, resize, serial, edges);
+    if (window->mini != NULL) {
+      started = !resize && origin != NULL &&
+                leme_mini_start_drag(window->mini, origin, serial);
+    } else if (window->container != NULL) {
+      started = leme_input_pointer_grab_start_container_surface(
+          window->container, origin, resize, serial, edges);
+    } else {
+      started = leme_input_pointer_grab_start_surface(window->view, origin,
+                                                      resize, serial, edges);
+    }
   }
   if (!started) {
     wlr_log(WLR_DEBUG, "%s", "leme: rejected a decoration grab");
@@ -846,7 +890,7 @@ static void leme_decoration_window_handle_show_window_menu(
       window == NULL ? NULL : leme_decoration_seat_client(window, seat);
 
   (void)client;
-  if (seat_client == NULL ||
+  if (seat_client == NULL || window->mini != NULL ||
       !wlr_seat_client_validate_event_serial(seat_client, serial)) {
     return;
   }
@@ -878,6 +922,8 @@ static void leme_decoration_window_handle_close(struct wl_client *client,
   (void)client;
   if (window != NULL && window->container != NULL) {
     (void)leme_container_close(window->container);
+  } else if (window != NULL && window->mini != NULL) {
+    leme_mini_close(window->mini->server);
   } else if (window != NULL) {
     leme_view_protocol_close(window->view);
   }
@@ -892,7 +938,7 @@ leme_decoration_window_handle_set_minimized(struct wl_client *client,
   (void)client;
   if (window != NULL && window->container != NULL) {
     (void)leme_container_set_minimized(window->container, true);
-  } else if (window != NULL) {
+  } else if (window != NULL && window->view != NULL) {
     (void)leme_view_set_minimized(window->view, true);
   }
 }
@@ -906,7 +952,7 @@ static void leme_decoration_window_maximize(struct wl_resource *resource,
     (void)leme_container_set_placement(window->container,
                                        maximized ? LEME_VIEW_PLACEMENT_MAXIMIZED
                                                  : LEME_VIEW_PLACEMENT_NORMAL);
-  } else if (window != NULL) {
+  } else if (window != NULL && window->view != NULL) {
     (void)leme_view_set_maximized(window->view, maximized);
   }
 }
@@ -1015,6 +1061,7 @@ leme_decoration_container_flags(const struct leme_container *container) {
 struct leme_decoration_target {
   struct leme_view *view;
   struct leme_container *container;
+  struct leme_mini *mini;
   const char *title;
   const char *app_id;
   uint32_t state;
@@ -1043,19 +1090,32 @@ leme_decoration_container_target(struct leme_container *container) {
   };
 }
 
+static struct leme_decoration_target
+leme_decoration_mini_target(struct leme_mini *mini) {
+  return (struct leme_decoration_target){
+      .mini = mini,
+      .title = leme_view_title(mini->view),
+      .app_id = leme_view_identity(mini->view),
+      .state = LEME_DECORATION_WINDOW_V1_STATE_MINI,
+      .content = mini->picture,
+  };
+}
+
 static void
 leme_decoration_window_send_id(struct leme_decoration_window *window,
                                const struct leme_decoration_target *target,
                                const struct leme_server *server) {
   char id[96] = {0};
+  const struct leme_view *view =
+      target->mini != NULL ? target->mini->view : target->view;
   const struct leme_public_text instance =
       leme_public_model_instance(server->public_model);
   int written = -1;
 
-  if (instance.data != NULL && target->view != NULL &&
-      target->view->public_meta.id.serial != 0) {
+  if (instance.data != NULL && view != NULL &&
+      view->public_meta.id.serial != 0) {
     written = snprintf(id, sizeof(id), "v:%s:%016" PRIx64, instance.data,
-                       target->view->public_meta.id.serial);
+                       view->public_meta.id.serial);
   } else if (instance.data != NULL && target->container != NULL) {
     written = snprintf(id, sizeof(id), "container:%s:%" PRIu64, instance.data,
                        target->container->id.serial);
@@ -1089,12 +1149,15 @@ leme_decoration_window_create(struct leme_decoration_protocol *protocol,
       leme_decoration_window_handle_resource_destroy);
   window->view = target->view;
   window->container = target->container;
+  window->mini = target->mini;
   wl_list_init(&window->decorations);
   window->width = -1;
   window->height = -1;
   wl_list_insert(protocol->windows.prev, &window->link);
   if (target->view != NULL) {
     target->view->decoration_window = window;
+  } else if (target->mini != NULL) {
+    target->mini->decoration_window = window;
   } else {
     target->container->decoration_window = window;
   }
@@ -1103,11 +1166,35 @@ leme_decoration_window_create(struct leme_decoration_protocol *protocol,
   return window;
 }
 
+static bool
+leme_decoration_send_position(struct leme_decoration_window *window) {
+  const struct leme_mini *mini = window->mini;
+
+  if (mini->dragging || mini->output == NULL) {
+    return false;
+  }
+  const struct leme_box area = leme_output_full_box(mini->output);
+  const int x = mini->picture.x - area.x;
+  const int y = mini->picture.y - area.y;
+  const bool moved =
+      leme_decoration_replace(&window->output, mini->output->wlr_output->name);
+
+  if (!moved && x == window->x && y == window->y) {
+    return false;
+  }
+  window->x = x;
+  window->y = y;
+  leme_decoration_window_v1_send_position(window->resource, window->output, x,
+                                          y);
+  return true;
+}
+
 static void leme_decoration_sync(struct leme_decoration_protocol *protocol,
                                  const struct leme_decoration_target *target) {
   struct leme_decoration_window *window =
-      target->view != NULL ? target->view->decoration_window
-                           : target->container->decoration_window;
+      target->view != NULL   ? target->view->decoration_window
+      : target->mini != NULL ? target->mini->decoration_window
+                             : target->container->decoration_window;
   bool changed = false;
 
   if (window == NULL) {
@@ -1139,6 +1226,9 @@ static void leme_decoration_sync(struct leme_decoration_protocol *protocol,
     leme_decoration_window_v1_send_size(window->resource, content.width,
                                         content.height);
     changed = true;
+  }
+  if (target->mini != NULL) {
+    changed = leme_decoration_send_position(window) || changed;
   }
   if (changed) {
     window->serial = wl_display_next_serial(protocol->server->display);
@@ -1201,6 +1291,13 @@ leme_decoration_protocol_reconcile(struct leme_decoration_protocol *protocol) {
     }
   }
   leme_decoration_reconcile_containers(protocol);
+  if (protocol->server->mini != NULL &&
+      wl_resource_get_version(protocol->active) >=
+          LEME_DECORATION_WINDOW_V1_POSITION_SINCE_VERSION) {
+    const struct leme_decoration_target target =
+        leme_decoration_mini_target(protocol->server->mini);
+    leme_decoration_sync(protocol, &target);
+  }
 }
 
 static void leme_decoration_protocol_handle_idle(void *data) {
@@ -1337,6 +1434,12 @@ void leme_decoration_protocol_container_destroy(
     struct leme_container *container) {
   if (container != NULL && container->decoration_window != NULL) {
     leme_decoration_window_close(container->decoration_window, false);
+  }
+}
+
+void leme_decoration_protocol_mini_destroy(struct leme_mini *mini) {
+  if (mini->decoration_window != NULL) {
+    leme_decoration_window_close(mini->decoration_window, false);
   }
 }
 

@@ -62,6 +62,7 @@ Whether `focus`, `move` and dragging cross onto the next output is set in
 | `toggle_floating` | floats or tiles the focused window |
 | `toggle_fullscreen` | fullscreens the focused window, one per tag |
 | `toggle_sticky` | keeps the focused window on screen across tags on its output |
+| `toggle_mini` | turns the [mini](../configuration/mini.md) of the focused window on or off |
 
 ## Gestures
 

@@ -8,6 +8,7 @@
 #include "config/style.h"
 #include "core/server.h"
 #include "input/input.h"
+#include "mini/mini.h"
 #include "output/output.h"
 #include "protocols/capture.h"
 #include "protocols/decoration.h"
@@ -93,8 +94,10 @@ static void leme_render_sync_durable(struct leme_server *server) {
     return;
   }
   if (wl_list_empty(&server->scene_fullscreen->children)) {
-    wlr_scene_node_place_below(&server->scene_durable->node,
+    wlr_scene_node_place_below(&server->scene_mini->node,
                                &server->scene_top->node);
+    wlr_scene_node_place_below(&server->scene_durable->node,
+                               &server->scene_mini->node);
     wlr_scene_node_place_above(&server->scene_unmanaged->node,
                                &server->scene_top->node);
   } else {
@@ -389,6 +392,7 @@ void leme_render_view_destroy(struct leme_view *view) {
     view->animation_state = NULL;
   }
   leme_render_view_cancel_open_timeout(view);
+  leme_mini_handle_view_destroy(view);
   leme_capture_invalidate_view(view);
   leme_desk_decoration_view_finish(view);
   leme_render_view_tracking_finish(view);
@@ -771,6 +775,7 @@ leme_render_surface_tracker_handle_commit(struct wl_listener *listener,
 
   (void)data;
   leme_render_tracker_apply_opacity(tracker);
+  leme_mini_handle_view_commit(tracker->state->view);
   if (tracker->subsurface == NULL) {
     leme_render_view_open_ready(tracker->state->view);
   }
@@ -2788,4 +2793,5 @@ void leme_render_refresh_views(struct leme_server *server) {
       leme_render_view_set_activated(view, view == server->focused_view);
     }
   }
+  leme_mini_sync(server);
 }

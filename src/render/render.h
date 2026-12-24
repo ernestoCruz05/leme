@@ -53,6 +53,7 @@ enum leme_render_decoration_part {
 struct leme_render_hit {
   enum leme_render_decoration_part decoration_part;
   uint32_t resize_edges;
+  bool mini;
   struct wlr_surface *surface;
   struct leme_output *desk_output;
   struct leme_output *strip_output;

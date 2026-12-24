@@ -379,6 +379,21 @@ struct leme_config_errors {
   int timeout;
 };
 
+enum leme_mini_corner {
+  LEME_MINI_CORNER_TOP_LEFT,
+  LEME_MINI_CORNER_TOP_RIGHT,
+  LEME_MINI_CORNER_BOTTOM_LEFT,
+  LEME_MINI_CORNER_BOTTOM_RIGHT,
+  LEME_MINI_CORNER_COUNT,
+};
+
+struct leme_mini_settings {
+  int size;
+  enum leme_mini_corner corner;
+  int margin;
+  int fps;
+};
+
 enum leme_workspace_animation_style {
   LEME_WORKSPACE_ANIMATION_FULL_SLIDE,
   LEME_WORKSPACE_ANIMATION_GLIDE_FADE,
@@ -463,6 +478,7 @@ struct leme_config {
   char *border_shader;
   struct leme_desk_style *desk_style;
   struct leme_desktop_menu_list desktop_menus[LEME_DESKTOP_MENU_COUNT];
+  struct leme_mini_settings mini;
   double opacity_active;
   double opacity_inactive;
   enum leme_fullscreen_coverage fullscreen_covers;

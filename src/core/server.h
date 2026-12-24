@@ -180,6 +180,7 @@ struct leme_server {
   struct wlr_scene_tree *scene_floating;
   struct wlr_scene_tree *scene_minimized;
   struct wlr_scene_tree *scene_durable;
+  struct wlr_scene_tree *scene_mini;
   struct wlr_scene_tree *scene_overview;
   struct wlr_scene_tree *scene_top;
   struct wlr_scene_tree *scene_fullscreen;
@@ -240,6 +241,7 @@ struct leme_server {
   struct leme_desk_drag *desk_drag;
   struct leme_desk_menu *desk_menu;
   struct leme_overview *overview;
+  struct leme_mini *mini;
   struct leme_desk_prompt *desk_prompt;
   struct leme_xwayland *xwayland;
   struct leme_input_protocols *input_protocols;

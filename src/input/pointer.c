@@ -9,6 +9,7 @@
 #include "desktop/strip.h"
 #include "desktop/buttons.h"
 #include "desktop/owner.h"
+#include "mini/mini.h"
 #include "output/output.h"
 #include "protocols/data.h"
 #include "protocols/desktop.h"
@@ -324,7 +325,7 @@ bool leme_input_pointer_button(struct leme_server *server, uint32_t time_msec,
   inhibited = leme_input_protocols_shortcuts_inhibited(server);
   leme_input_process_motion(server, event->time_msec, &hit, true);
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED &&
-      !leme_session_locked(server) && hit.view == NULL &&
+      !leme_session_locked(server) && !hit.mini && hit.view == NULL &&
       hit.container == NULL && hit.layer == NULL && hit.surface == NULL) {
     struct leme_output *under =
         leme_output_at(server, server->cursor->x, server->cursor->y);
@@ -345,7 +346,8 @@ bool leme_input_pointer_button(struct leme_server *server, uint32_t time_msec,
     return false;
   }
   if (event->state == WL_POINTER_BUTTON_STATE_PRESSED) {
-    if (leme_desk_buttons_handle_button(server, &hit, event) ||
+    if (leme_mini_handle_button(server, &hit, event) ||
+        leme_desk_buttons_handle_button(server, &hit, event) ||
         leme_desk_handle_button(server, &hit, event) ||
         leme_desk_strip_handle_button(server, &hit, event)) {
       return false;

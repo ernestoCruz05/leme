@@ -299,17 +299,34 @@ static bool leme_config_button_grabs(const struct leme_binding *grab,
                     other->button == grab->button && other->held == grab->held);
 }
 
+static size_t
+leme_config_title_params(const struct leme_scfg_directive *entry) {
+  return entry->params_len >= 2 && strcmp(entry->params[0], "title") == 0 ? 2
+                                                                          : 0;
+}
+
 static bool leme_config_parse_command(struct leme_binding *binding,
                                       const struct leme_scfg_directive *entry,
                                       char **error) {
+  const size_t first = leme_config_title_params(entry);
+
+  if ((first == 0 && entry->params_len > 0 &&
+       strcmp(entry->params[0], "title") == 0) ||
+      (first == 2 && entry->params[1][0] == '\0')) {
+    leme_config_set_error(error, "%s", "title requires text");
+    return false;
+  }
   const size_t skip =
-      entry->params_len > 0 && strcmp(entry->params[0], "repeat") == 0 ? 1 : 0;
+      first +
+      (entry->params_len > first && strcmp(entry->params[first], "repeat") == 0
+           ? 1
+           : 0);
 
   if (entry->params_len == skip) {
     leme_config_set_error(error, "%s", "binding requires a command");
     return false;
   }
-  binding->repeat = skip == 1;
+  binding->repeat = skip > first;
   if (!leme_command_parse(&binding->command, entry->params + skip,
                           entry->params_len - skip, error)) {
     return false;
@@ -317,6 +334,14 @@ static bool leme_config_parse_command(struct leme_binding *binding,
   if (!leme_config_check_command(&binding->command, error)) {
     leme_command_finish(&binding->command);
     return false;
+  }
+  if (first == 2) {
+    binding->title = strdup(entry->params[1]);
+    if (binding->title == NULL) {
+      leme_command_finish(&binding->command);
+      leme_config_set_error(error, "%s", "out of memory");
+      return false;
+    }
   }
   return true;
 }
@@ -582,10 +607,12 @@ bool leme_config_parse_bind_block(struct leme_config *config,
     const bool stepped = (binding->trigger == LEME_BINDING_SWIPE ||
                           binding->trigger == LEME_BINDING_BUTTON) &&
                          binding->direction != LEME_GESTURE_NONE;
+    const size_t first = leme_config_title_params(entry);
     if (binding->trigger != LEME_BINDING_KEY && !stepped &&
-        entry->params_len > 0 && strcmp(entry->params[0], "repeat") == 0) {
+        entry->params_len > first &&
+        strcmp(entry->params[first], "repeat") == 0) {
       if (!leme_config_reject(
-              config, entry, 0,
+              config, entry, (int)first,
               "repeat only works on keys, drags and swipes with a "
               "direction")) {
         free(binding_directives);
@@ -661,6 +688,8 @@ bool leme_config_parse_bind_block(struct leme_config *config,
       }
       continue;
     }
+    const int repeat_param = binding->title != NULL ? 2 : 0;
+    const int command_param = repeat_param + (binding->repeat ? 1 : 0);
     const struct leme_command_spec *spec =
         leme_command_spec(binding->command.type);
     const bool gesture_command =
@@ -675,10 +704,11 @@ bool leme_config_parse_bind_block(struct leme_config *config,
     if (!click && (gesture_command != free_gesture ||
                    (gesture_command && zoom != pinch))) {
       leme_command_finish(&binding->command);
+      free(binding->title);
       const bool kept =
           gesture_command
               ? leme_config_reject(
-                    config, entry, binding->repeat ? 1 : 0,
+                    config, entry, command_param,
                     "%s only works on a %s binding without a direction",
                     spec->name, zoom ? "pinch" : "swipe or button")
               : leme_config_reject(
@@ -697,12 +727,13 @@ bool leme_config_parse_bind_block(struct leme_config *config,
           .help = "a held key already repeats in the app that gets it"};
       const bool kept =
           binding->repeat
-              ? leme_config_reject_detailed(config, entry, 0, &extra, "%s",
-                                            "pass cannot repeat")
-              : leme_config_reject(config, entry, 0,
+              ? leme_config_reject_detailed(config, entry, repeat_param, &extra,
+                                            "%s", "pass cannot repeat")
+              : leme_config_reject(config, entry, command_param,
                                    "pass only works on key bindings");
 
       leme_command_finish(&binding->command);
+      free(binding->title);
       if (!kept) {
         free(binding_directives);
         return false;
@@ -725,6 +756,7 @@ bool leme_config_parse_bind_block(struct leme_config *config,
           .secondary_label = "other use of the button",
       };
       leme_command_finish(&binding->command);
+      free(binding->title);
       if (!leme_config_reject_detailed(config, entry, -1, &extra,
                                        "%s can't share its button",
                                        entry->name)) {
@@ -895,8 +927,17 @@ static bool leme_config_materialize_mode(struct leme_config *config,
     mode->bindings[index].held = source->held;
     mode->bindings[index].lineno = source->lineno;
     mode->bindings[index].repeat = source->repeat;
+    if (source->title != NULL) {
+      mode->bindings[index].title = strdup(source->title);
+      if (mode->bindings[index].title == NULL) {
+        leme_config_set_error(error, "%s:%d: out of memory", path,
+                              group->lineno);
+        return false;
+      }
+    }
     if (!leme_config_copy_command(&mode->bindings[index].command,
                                   &source->command)) {
+      free(mode->bindings[index].title);
       leme_config_set_error(error, "%s:%d: out of memory", path, group->lineno);
       return false;
     }
@@ -952,6 +993,7 @@ void leme_bind_scope_finish(struct leme_bind_scope *scope) {
 
     for (entry = 0; entry < group->binding_count; entry++) {
       leme_config_finish_command(&group->bindings[entry].command);
+      free(group->bindings[entry].title);
     }
     for (entry = 0; entry < group->inherit_count; entry++) {
       free(group->inherits[entry]);
@@ -986,6 +1028,7 @@ bool leme_config_drop_invalid_binds(struct leme_config *config) {
         return false;
       }
       leme_config_finish_command(&binding->command);
+      free(binding->title);
       memmove(binding, binding + 1,
               (mode->binding_count - index - 1) * sizeof(*binding));
       mode->binding_count--;

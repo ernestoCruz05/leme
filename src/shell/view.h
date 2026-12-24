@@ -184,6 +184,7 @@ bool leme_view_minimized_unit(const struct leme_view *view,
 const struct leme_view *leme_view_minimized_root(const struct leme_view *view);
 bool leme_view_set_minimized(struct leme_view *view, bool minimized);
 void leme_view_reconcile_minimized(struct leme_server *server);
+bool leme_view_on_screen(const struct leme_view *view);
 void leme_view_sync_suspended(struct leme_server *server);
 void leme_view_protocol_close(struct leme_view *view);
 bool leme_view_map(struct leme_view *view,

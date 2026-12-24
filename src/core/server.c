@@ -11,6 +11,7 @@
 #include "config/live.h"
 #include "config/render.h"
 #include "ipc/ipc.h"
+#include "mini/mini.h"
 #include "protocols/capture.h"
 #include "protocols/data.h"
 #include "protocols/decoration.h"
@@ -548,6 +549,7 @@ void leme_server_finish(struct leme_server *server) {
   leme_desk_buttons_finish(server);
   leme_desk_drag_finish(server);
   leme_overview_close(server);
+  leme_mini_close(server);
   leme_desk_owner_finish(server);
   leme_desk_decoration_finish(server);
   leme_desk_strip_finish(server);

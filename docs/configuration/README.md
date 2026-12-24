@@ -28,6 +28,7 @@ running config in place. See [configuration errors](config-errors.md).
 | [Window rules](window-rules.md) | per-app tag, output, floating and opacity |
 | [Shaders](shaders.md) | GLSL shaders on windows, borders and outputs |
 | [Scratchpads](scratchpads.md) | the scratchpad pool and named scratchpads |
+| [Mini window](mini.md) | a live picture of a window that is out of sight |
 | [Outputs](outputs.md) | modes, placement, scale, behavior across outputs |
 | [Keyboard](keyboard.md) | XKB layouts and repeat |
 | [Pointer](pointer.md) | libinput settings, per device |

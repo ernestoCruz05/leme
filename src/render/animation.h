@@ -125,6 +125,8 @@ void leme_animation_crop_buffer(
     struct wlr_scene_buffer *buffer,
     const struct leme_animation_buffer_geometry *geometry, int left, int top,
     int width, int height);
+void leme_animation_copy_buffer_state(struct wlr_scene_buffer *copy,
+                                      const struct wlr_scene_buffer *source);
 struct wlr_scene_tree *leme_animation_snapshot(struct wlr_scene_tree *source,
                                                struct wlr_scene_tree *parent);
 struct wlr_scene_node;

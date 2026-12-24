@@ -442,6 +442,53 @@ leme_config_parse_desktop(struct leme_config *config,
                                    config, NULL, NULL, path, error);
 }
 
+_Static_assert(sizeof(enum leme_mini_corner) == sizeof(unsigned),
+               "choice options are stored as unsigned");
+
+static const struct leme_option leme_mini_options[] = {
+    {.name = "size",
+     .kind = LEME_OPTION_INT,
+     .offset = offsetof(struct leme_config, mini.size),
+     .min = 64,
+     .max = 4096,
+     .effect = LEME_OPTION_EFFECT_REDRAW},
+    {.name = "corner",
+     .kind = LEME_OPTION_CHOICE,
+     .offset = offsetof(struct leme_config, mini.corner),
+     LEME_OPTION_CHOICES(leme_choice_mini_corner),
+     .effect = LEME_OPTION_EFFECT_STORE},
+    {.name = "margin",
+     .kind = LEME_OPTION_INT,
+     .offset = offsetof(struct leme_config, mini.margin),
+     .min = 0,
+     .max = 1000,
+     .effect = LEME_OPTION_EFFECT_REDRAW},
+    {.name = "fps",
+     .kind = LEME_OPTION_INT,
+     .offset = offsetof(struct leme_config, mini.fps),
+     .min = 1,
+     .max = 1000,
+     .effect = LEME_OPTION_EFFECT_STORE},
+};
+
+const struct leme_option_block leme_mini_block = {
+    .name = "mini",
+    .options = leme_mini_options,
+    .count = LEME_OPTION_COUNT(leme_mini_options),
+};
+
+static bool leme_config_parse_mini(struct leme_config *config,
+                                   const struct leme_scfg_directive *directive,
+                                   const char *path, char **error) {
+  if (directive->params_len != 0) {
+    leme_config_set_error(error, "%s:%d: mini block takes no parameters", path,
+                          directive->lineno);
+    return false;
+  }
+  return leme_config_parse_options(config, directive, &leme_mini_block, config,
+                                   NULL, NULL, path, error);
+}
+
 _Static_assert(sizeof(enum leme_activation_policy) == sizeof(unsigned),
                "choice options are stored as unsigned");
 
@@ -790,6 +837,7 @@ static const struct leme_config_block leme_config_blocks[] = {
      .parse_state = leme_config_parse_output_block},
     {.name = "cursor", .parse = leme_config_parse_cursor},
     {.name = "gestures"},
+    {.name = "mini", .parse = leme_config_parse_mini},
     {.name = "publication", .parse = leme_config_parse_publication},
     {.name = "pointer",
      .kind = LEME_CONFIG_BLOCK_REPEAT,

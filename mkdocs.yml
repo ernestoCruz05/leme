@@ -49,6 +49,7 @@ nav:
       - Window rules: configuration/window-rules.md
       - Shaders: configuration/shaders.md
       - Scratchpads: configuration/scratchpads.md
+      - Mini window: configuration/mini.md
       - Outputs: configuration/outputs.md
       - Keyboard: configuration/keyboard.md
       - Pointer: configuration/pointer.md

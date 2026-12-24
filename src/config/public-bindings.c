@@ -175,7 +175,7 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
                                        binding->held) != LEME_PUBLIC_OK) {
     return leme_public_builder_status(b);
   }
-  if (leme_public_object(b, 6, &record) != LEME_PUBLIC_OK ||
+  if (leme_public_object(b, 7, &record) != LEME_PUBLIC_OK ||
       modifiers_value(b, binding->modifiers, &modifiers) != LEME_PUBLIC_OK ||
       command_value(b, &binding->command, &command) != LEME_PUBLIC_OK ||
       leme_public_object_set(b, record, LEME_PUBLIC_TEXT("modifiers"),
@@ -192,7 +192,9 @@ static enum leme_public_status binding_value(struct leme_public_builder *b,
       leme_public_object_set(b, record, LEME_PUBLIC_TEXT("command"), command) !=
           LEME_PUBLIC_OK ||
       leme_public_put_bool(b, record, LEME_PUBLIC_TEXT("repeat"),
-                           binding->repeat) != LEME_PUBLIC_OK)
+                           binding->repeat) != LEME_PUBLIC_OK ||
+      leme_public_put_cstr(b, record, LEME_PUBLIC_TEXT("title"),
+                           binding->title) != LEME_PUBLIC_OK)
     return leme_public_builder_status(b);
   *out = record;
   return LEME_PUBLIC_OK;

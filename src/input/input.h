@@ -58,6 +58,7 @@ struct leme_binding {
   uint32_t button;
   uint32_t held;
   struct leme_command command;
+  char *title;
   int lineno;
   bool repeat;
 };

@@ -5,6 +5,7 @@
 #include "desktop/desktop.h"
 #include "desktop/strip.h"
 
+#include "mini/mini.h"
 #include "protocols/capture.h"
 #include "protocols/data.h"
 #include "protocols/gamma.h"
@@ -69,6 +70,7 @@ void leme_render_init(struct leme_server *server) {
   server->scene_floating = wlr_scene_tree_create(&server->scene->tree);
   server->scene_minimized = wlr_scene_tree_create(&server->scene->tree);
   server->scene_durable = wlr_scene_tree_create(&server->scene->tree);
+  server->scene_mini = wlr_scene_tree_create(&server->scene->tree);
   server->scene_overview = wlr_scene_tree_create(&server->scene->tree);
   server->scene_top = wlr_scene_tree_create(&server->scene->tree);
   server->scene_fullscreen = wlr_scene_tree_create(&server->scene->tree);
@@ -79,10 +81,10 @@ void leme_render_init(struct leme_server *server) {
   if (server->scene_output_layout == NULL || server->scene_background == NULL ||
       server->scene_bottom == NULL || server->scene_tiled == NULL ||
       server->scene_floating == NULL || server->scene_durable == NULL ||
-      server->scene_overview == NULL || server->scene_top == NULL ||
-      server->scene_fullscreen == NULL || server->scene_unmanaged == NULL ||
-      server->scene_overlay == NULL || server->scene_drag == NULL ||
-      server->scene_lock == NULL) {
+      server->scene_mini == NULL || server->scene_overview == NULL ||
+      server->scene_top == NULL || server->scene_fullscreen == NULL ||
+      server->scene_unmanaged == NULL || server->scene_overlay == NULL ||
+      server->scene_drag == NULL || server->scene_lock == NULL) {
     leme_render_finish(server);
     return;
   }
@@ -114,6 +116,7 @@ void leme_render_finish(struct leme_server *server) {
   server->scene_floating = NULL;
   server->scene_minimized = NULL;
   server->scene_durable = NULL;
+  server->scene_mini = NULL;
   server->scene_overview = NULL;
   server->scene_top = NULL;
   server->scene_fullscreen = NULL;
@@ -265,6 +268,7 @@ void leme_render_output_frame(struct leme_output *output) {
     return;
   }
   leme_capture_sync(output->server);
+  leme_mini_sync(output->server);
   leme_view_sync_suspended(output->server);
   leme_view_flush_deferred_configures(output->server);
   clock_gettime(CLOCK_MONOTONIC, &now);
@@ -393,6 +397,10 @@ bool leme_render_surface_visible(struct leme_server *server,
 
   if (surface == NULL || server->outputs.next == NULL) {
     return false;
+  }
+  if (server->mini != NULL &&
+      leme_mini_shows(leme_view_from_surface(server, surface))) {
+    return true;
   }
   visibility = (struct leme_render_visibility){
       .root = wlr_surface_get_root_surface(surface),
@@ -600,6 +608,10 @@ static bool leme_render_at_filtered(struct leme_server *server, double lx,
        ancestor = ancestor->parent == NULL ? NULL : &ancestor->parent->node) {
     if (ancestor->data != NULL) {
       owner = ancestor->data;
+    }
+    if (ancestor->parent == server->scene_mini) {
+      hit->mini = true;
+      break;
     }
     if (ancestor->parent == server->scene_minimized) {
       hit->strip_output = owner;

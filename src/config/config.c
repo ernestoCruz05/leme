@@ -229,6 +229,7 @@ void leme_config_destroy(struct leme_config *config) {
     for (binding_index = 0; binding_index < mode->binding_count;
          binding_index++) {
       leme_config_finish_command(&mode->bindings[binding_index].command);
+      free(mode->bindings[binding_index].title);
     }
     free(mode->bindings);
     free(mode->name);
@@ -306,6 +307,12 @@ void leme_config_set_style_defaults(struct leme_config *config) {
   config->opacity_active = 1.0;
   config->opacity_inactive = 1.0;
   config->fullscreen_covers = LEME_FULLSCREEN_COVERS_TOP;
+  config->mini = (struct leme_mini_settings){
+      .size = 480,
+      .corner = LEME_MINI_CORNER_BOTTOM_RIGHT,
+      .margin = 16,
+      .fps = 30,
+  };
 }
 
 const struct leme_scratchpad_config *
@@ -507,6 +514,12 @@ const char *const leme_choice_gesture_mode[3] = {
 const char *const leme_choice_gesture_fire[2] = {
     "threshold",
     "release",
+};
+const char *const leme_choice_mini_corner[LEME_MINI_CORNER_COUNT] = {
+    [LEME_MINI_CORNER_TOP_LEFT] = "top_left",
+    [LEME_MINI_CORNER_TOP_RIGHT] = "top_right",
+    [LEME_MINI_CORNER_BOTTOM_LEFT] = "bottom_left",
+    [LEME_MINI_CORNER_BOTTOM_RIGHT] = "bottom_right",
 };
 const char *const leme_choice_overview_layout[2] = {
     [LEME_OVERVIEW_LAYOUT_GRID] = "grid",

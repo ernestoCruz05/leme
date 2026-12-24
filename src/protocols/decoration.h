@@ -7,6 +7,7 @@
 #include <stddef.h>
 
 struct leme_container;
+struct leme_mini;
 struct leme_server;
 struct leme_view;
 struct wlr_scene_tree;
@@ -42,5 +43,11 @@ leme_decoration_protocol_container_trees(const struct leme_container *container,
                                          size_t capacity);
 void leme_decoration_protocol_container_destroy(
     struct leme_container *container);
+bool leme_decoration_protocol_mini_replaces_border(
+    const struct leme_mini *mini);
+struct leme_gaps
+leme_decoration_protocol_mini_insets(const struct leme_mini *mini);
+void leme_decoration_protocol_mini_arrange(struct leme_mini *mini);
+void leme_decoration_protocol_mini_destroy(struct leme_mini *mini);
 
 #endif

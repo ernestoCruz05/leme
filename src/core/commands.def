@@ -30,6 +30,7 @@ LEME_COMMAND(TOGGLE_STICKY, "toggle_sticky", "",
              NEEDS_VIEW | STICKY_ROOT | LOCKED_REFUSED, )
 LEME_COMMAND(TOGGLE_FULLSCREEN, "toggle_fullscreen", "",
              NEEDS_VIEW | STICKY_ROOT, )
+LEME_COMMAND(TOGGLE_MINI, "toggle_mini", "", CANCELS_GRAB | LOCKED_REFUSED, )
 LEME_COMMAND(RESIZE, "resize", "left|right|up|down PIXELS", NEEDS_VIEW,
              ARG_CHOICE(leme_command_directions, edge) ARG_DELTA)
 LEME_COMMAND(CONTAINER_LAYOUT, "container_layout", "dwindle|master_stack", 0,

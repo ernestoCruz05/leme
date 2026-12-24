@@ -517,6 +517,7 @@ static const struct leme_option_group leme_live_groups[] = {
      .path_count = 1,
      .block = &leme_output_policy_block},
     {.path = {"cursor"}, .path_count = 1, .block = &leme_cursor_block},
+    {.path = {"mini"}, .path_count = 1, .block = &leme_mini_block},
     {.path = {"pointer"},
      .path_count = 1,
      .block = &leme_pointer_block,

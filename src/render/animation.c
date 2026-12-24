@@ -36,6 +36,16 @@ static bool leme_animation_hold_buffer(struct wlr_scene_buffer *node,
   return true;
 }
 
+void leme_animation_copy_buffer_state(struct wlr_scene_buffer *copy,
+                                      const struct wlr_scene_buffer *source) {
+  wlr_scene_buffer_set_source_box(copy, &source->src_box);
+  wlr_scene_buffer_set_transform(copy, source->transform);
+  wlr_scene_buffer_set_transfer_function(copy, source->transfer_function);
+  wlr_scene_buffer_set_primaries(copy, source->primaries);
+  wlr_scene_buffer_set_color_encoding(copy, source->color_encoding);
+  wlr_scene_buffer_set_color_range(copy, source->color_range);
+}
+
 struct leme_animation_copy_context {
   struct wlr_scene_tree *source;
   struct wlr_scene_tree *target;
@@ -93,10 +103,9 @@ leme_animation_copy_children(struct leme_animation_copy_context context) {
           !leme_animation_hold_buffer(branch, buffer->buffer)) {
         return false;
       }
-      wlr_scene_buffer_set_source_box(branch, &buffer->src_box);
+      leme_animation_copy_buffer_state(branch, buffer);
       wlr_scene_buffer_set_dest_size(branch, buffer->dst_width,
                                      buffer->dst_height);
-      wlr_scene_buffer_set_transform(branch, buffer->transform);
       wlr_scene_buffer_set_filter_mode(branch, buffer->filter_mode);
       wlr_scene_buffer_set_opacity(branch, buffer->opacity);
 #ifdef LEME_HAVE_EFFECTS
