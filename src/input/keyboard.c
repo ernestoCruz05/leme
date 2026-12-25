@@ -649,7 +649,6 @@ static void leme_input_handle_key(struct wl_listener *listener, void *data) {
           event->update_state = false;
         }
       }
-      leme_input_protocols_cancel_constraint(keyboard->server);
       if (binding->repeat && keyboard->keyboard->repeat_info.rate > 0) {
         struct leme_server *server = keyboard->server;
         const int32_t rate = keyboard->keyboard->repeat_info.rate;

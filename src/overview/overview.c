@@ -7,6 +7,7 @@
 #include "input/input.h"
 #include "output/output.h"
 #include "protocols/desktop.h"
+#include "protocols/input.h"
 #include "render/animation.h"
 #include "render/render.h"
 #include "render/workspace_transition.h"
@@ -1175,6 +1176,7 @@ leme_overview_open(struct leme_server *server,
   leme_desk_owner_claim(server, &leme_overview_owner, 0);
   leme_render_workspace_refresh_views(output);
   wlr_seat_pointer_notify_clear_focus(server->seat);
+  leme_input_protocols_update_pointer_focus(server);
   leme_desktop_cursor_default(server);
   for (size_t index = 0; index < overview->count; index++) {
     struct leme_overview_slot *slot = &overview->slots[index];

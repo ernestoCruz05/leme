@@ -48,6 +48,15 @@ struct leme_input_protocols {
   struct wl_listener new_inhibitor;
 };
 
+struct leme_cursor_hint {
+  struct wlr_surface *surface;
+  int surf_x;
+  int surf_y;
+  double lx;
+  double ly;
+  bool valid;
+};
+
 static pixman_region32_t *leme_input_protocols_constraint_region(
     struct wlr_pointer_constraint_v1 *constraint) {
   if (pixman_region32_empty(&constraint->region) &&
@@ -61,8 +70,13 @@ static bool leme_input_protocols_constraint_hit(
     struct leme_input_protocols *protocols,
     struct wlr_pointer_constraint_v1 *constraint, struct leme_render_hit *hit) {
   struct leme_server *server = protocols->server;
+  struct wlr_surface *focused = server->seat->keyboard_state.focused_surface;
 
-  if (!leme_render_at(server, server->cursor->x, server->cursor->y, hit) ||
+  if (leme_desk_owner_modal(server) || focused == NULL ||
+      constraint->surface == NULL ||
+      wlr_surface_get_root_surface(focused) !=
+          wlr_surface_get_root_surface(constraint->surface) ||
+      !leme_render_at(server, server->cursor->x, server->cursor->y, hit) ||
       hit->surface != constraint->surface ||
       server->seat->pointer_state.focused_surface != constraint->surface) {
     return false;
@@ -72,42 +86,62 @@ static bool leme_input_protocols_constraint_hit(
       (int)floor(hit->surface_x), (int)floor(hit->surface_y), NULL);
 }
 
-static bool leme_input_protocols_cursor_hint(
+static struct leme_cursor_hint leme_input_protocols_cursor_hint(
     const struct leme_input_protocols *protocols,
-    const struct wlr_pointer_constraint_v1 *constraint, double *hint_lx,
-    double *hint_ly) {
-  int sx = 0;
-  int sy = 0;
+    const struct wlr_pointer_constraint_v1 *constraint) {
+  struct leme_cursor_hint hint = {0};
 
   if (constraint->type != WLR_POINTER_CONSTRAINT_V1_LOCKED ||
-      !constraint->current.cursor_hint.enabled ||
-      !leme_render_surface_coords(protocols->server, constraint->surface, &sx,
-                                  &sy)) {
-    return false;
+      !constraint->current.cursor_hint.enabled || constraint->surface == NULL) {
+    return hint;
   }
-  *hint_lx = (double)sx + constraint->current.cursor_hint.x;
-  *hint_ly = (double)sy + constraint->current.cursor_hint.y;
-  return isfinite(*hint_lx) && isfinite(*hint_ly);
+  const double sx = constraint->current.cursor_hint.x;
+  const double sy = constraint->current.cursor_hint.y;
+  if (!isfinite(sx) || !isfinite(sy) ||
+      !wlr_surface_point_accepts_input(constraint->surface, sx, sy) ||
+      !leme_render_surface_coords(protocols->server, constraint->surface,
+                                  &hint.surf_x, &hint.surf_y)) {
+    return hint;
+  }
+  hint.lx = (double)hint.surf_x + sx;
+  hint.ly = (double)hint.surf_y + sy;
+  if (!isfinite(hint.lx) || !isfinite(hint.ly)) {
+    return hint;
+  }
+  hint.surface = constraint->surface;
+  hint.valid = true;
+  return hint;
+}
+
+static void
+leme_input_protocols_apply_cursor_hint(struct leme_input_protocols *protocols,
+                                       const struct leme_cursor_hint *hint) {
+  struct leme_server *server = protocols->server;
+
+  if (!hint->valid ||
+      !wlr_cursor_warp(server->cursor, NULL, hint->lx, hint->ly)) {
+    return;
+  }
+  if (server->seat->pointer_state.focused_surface == hint->surface) {
+    wlr_seat_pointer_warp(server->seat,
+                          server->cursor->x - (double)hint->surf_x,
+                          server->cursor->y - (double)hint->surf_y);
+  }
+  leme_input_pointer_rebase(server);
 }
 
 static void leme_input_protocols_deactivate_constraint(
     struct leme_input_protocols *protocols) {
   struct wlr_pointer_constraint_v1 *constraint = protocols->active_constraint;
-  double hint_lx = 0.0;
-  double hint_ly = 0.0;
-  bool have_hint;
 
   if (constraint == NULL) {
     return;
   }
-  have_hint = leme_input_protocols_cursor_hint(protocols, constraint, &hint_lx,
-                                               &hint_ly);
+  const struct leme_cursor_hint hint =
+      leme_input_protocols_cursor_hint(protocols, constraint);
   protocols->active_constraint = NULL;
   wlr_pointer_constraint_v1_send_deactivated(constraint);
-  if (have_hint &&
-      wlr_cursor_warp(protocols->server->cursor, NULL, hint_lx, hint_ly)) {
-    leme_input_pointer_rebase(protocols->server);
-  }
+  leme_input_protocols_apply_cursor_hint(protocols, &hint);
 }
 
 static void leme_input_protocols_activate_constraint(
@@ -131,7 +165,7 @@ void leme_input_protocols_update_pointer_focus(struct leme_server *server) {
   if (protocols == NULL) {
     return;
   }
-  if (leme_input_pointer_grab_active(server)) {
+  if (leme_input_pointer_grab_active(server) || leme_desk_owner_modal(server)) {
     leme_input_protocols_deactivate_constraint(protocols);
     return;
   }
@@ -167,12 +201,11 @@ leme_input_protocols_handle_constraint_destroy(struct wl_listener *listener,
   struct leme_pointer_constraint *wrapper =
       wl_container_of(listener, wrapper, destroy);
   struct leme_input_protocols *protocols = wrapper->protocols;
-  double hint_lx = 0.0;
-  double hint_ly = 0.0;
-  bool was_active = protocols->active_constraint == wrapper->constraint;
-  bool have_hint =
-      was_active && leme_input_protocols_cursor_hint(
-                        protocols, wrapper->constraint, &hint_lx, &hint_ly);
+  const bool was_active = protocols->active_constraint == wrapper->constraint;
+  const struct leme_cursor_hint hint =
+      was_active
+          ? leme_input_protocols_cursor_hint(protocols, wrapper->constraint)
+          : (struct leme_cursor_hint){0};
 
   (void)data;
   if (was_active) {
@@ -182,10 +215,7 @@ leme_input_protocols_handle_constraint_destroy(struct wl_listener *listener,
   wl_list_remove(&wrapper->destroy.link);
   wl_list_remove(&wrapper->link);
   free(wrapper);
-  if (have_hint &&
-      wlr_cursor_warp(protocols->server->cursor, NULL, hint_lx, hint_ly)) {
-    leme_input_pointer_rebase(protocols->server);
-  }
+  leme_input_protocols_apply_cursor_hint(protocols, &hint);
 }
 
 static void
@@ -228,6 +258,7 @@ void leme_input_protocols_update_keyboard_focus(struct leme_server *server) {
     }
   }
   if (protocols->active_inhibitor == target) {
+    leme_input_protocols_update_pointer_focus(server);
     return;
   }
   if (protocols->active_inhibitor != NULL) {
@@ -240,6 +271,7 @@ void leme_input_protocols_update_keyboard_focus(struct leme_server *server) {
     wlr_keyboard_shortcuts_inhibitor_v1_activate(target->inhibitor);
     leme_input_set_mode(server, "common");
   }
+  leme_input_protocols_update_pointer_focus(server);
 }
 
 bool leme_input_protocols_shortcuts_inhibited(

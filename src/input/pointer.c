@@ -180,6 +180,7 @@ void leme_input_pointer_rebase(struct leme_server *server) {
 void leme_input_pointer_notify_warp(struct leme_server *server,
                                     uint32_t time_msec) {
   leme_input_process_motion(server, time_msec, NULL, false);
+  leme_input_protocols_send_relative(server, time_msec, 0.0, 0.0, 0.0, 0.0);
   wlr_seat_pointer_notify_frame(server->seat);
 }
 

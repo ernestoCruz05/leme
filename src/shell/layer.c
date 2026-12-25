@@ -112,6 +112,7 @@ static void leme_layer_handle_commit(struct wl_listener *listener, void *data) {
       layer->wlr_layer_surface->current.committed != 0) {
     leme_render_layer_update_tree(layer);
     leme_layer_arrange(layer->server);
+    leme_input_pointer_rebase(layer->server);
   }
   if (layer->mapped &&
       layer->wlr_layer_surface->current.keyboard_interactive ==
@@ -134,6 +135,7 @@ static void leme_layer_handle_map(struct wl_listener *listener, void *data) {
       ZWLR_LAYER_SURFACE_V1_KEYBOARD_INTERACTIVITY_EXCLUSIVE) {
     leme_layer_focus(layer);
   }
+  leme_input_pointer_rebase(layer->server);
 }
 
 static void leme_layer_handle_unmap(struct wl_listener *listener, void *data) {
@@ -147,6 +149,7 @@ static void leme_layer_handle_unmap(struct wl_listener *listener, void *data) {
     leme_layer_restore_keyboard_focus(layer->server);
   }
   leme_layer_arrange(layer->server);
+  leme_input_pointer_rebase(layer->server);
 }
 
 static struct leme_box
@@ -268,6 +271,7 @@ static void leme_layer_handle_destroy(struct wl_listener *listener,
   if (was_focused) {
     leme_layer_restore_keyboard_focus(server);
   }
+  leme_input_pointer_rebase(server);
 }
 
 static void leme_layer_handle_new_surface(struct wl_listener *listener,
