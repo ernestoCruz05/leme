@@ -671,10 +671,21 @@ static bool leme_render_find_surface(const struct leme_server *server,
     return false;
   }
   if (node->type == WLR_SCENE_NODE_BUFFER) {
+    struct wlr_scene_buffer *buffer = wlr_scene_buffer_from_node(node);
     struct wlr_scene_surface *scene_surface =
-        wlr_scene_surface_try_from_buffer(wlr_scene_buffer_from_node(node));
+        wlr_scene_surface_try_from_buffer(buffer);
     if (scene_surface != NULL && scene_surface->surface == surface) {
-      return wlr_scene_node_coords(node, lx, ly);
+      if (!wlr_scene_node_coords(node, lx, ly)) {
+        return false;
+      }
+      if (buffer->point_accepts_input != NULL) {
+        double clip_x = 0.0;
+        double clip_y = 0.0;
+        (void)buffer->point_accepts_input(buffer, &clip_x, &clip_y);
+        *lx -= (int)lround(clip_x);
+        *ly -= (int)lround(clip_y);
+      }
+      return true;
     }
     return false;
   }
